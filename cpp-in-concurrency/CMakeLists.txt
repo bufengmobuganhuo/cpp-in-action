@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 4.2.2)
+cmake_minimum_required(VERSION 4.3)
 project(cpp_in_concurrency)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -15,7 +15,13 @@ add_executable(cpp_in_concurrency main.cpp
         chapter05/SpinLockMutex.cpp
         chapter05/MemoryOrderSeqCst.cpp
         chapter05/MemoryOrderAcqRel.cpp
-        chapter05/MemoryOrderAcqAndRel.cpp)
+        chapter05/MemoryOrderAcqAndRel.cpp
+        chapter06/ThreadSafeQueue.cpp
+        chapter06/ThreadSafeQueue.h
+        chapter06/main.cpp
+        chapter07/HazardPointerThreadSafeStack.cpp
+        chapter07/HazardPointerThreadSafeStack.h
+)
 
 # 每章一个可执行文件：自动收集 ${name}/ 下的所有 .cpp 和 ${name}/include/ 下的 .h
 # 新章节只需创建目录并添加一行 add_chapter(chapterXX)
@@ -29,3 +35,5 @@ endfunction()
 add_chapter(chapter02)
 add_chapter(chapter04)
 add_chapter(chapter05)
+add_chapter(chapter06)
+add_chapter(chapter07)
