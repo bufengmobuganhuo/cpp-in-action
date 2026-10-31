@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import hashlib
 import html
 import json
@@ -22,6 +23,7 @@ from datetime import date
 import httpx
 import jwt
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from dotenv import load_dotenv
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -51,6 +53,9 @@ if urlparse(PUBLIC_URL).scheme != "https" or not urlparse(PUBLIC_URL).hostname:
     raise RuntimeError("STOCK_LAB_MCP_PUBLIC_URL must be a public HTTPS origin")
 if urlparse(PUBLIC_URL).path not in {"", "/"}:
     raise RuntimeError("STOCK_LAB_MCP_PUBLIC_URL must not contain a path")
+PUBLIC_HOST = urlparse(PUBLIC_URL).hostname
+if not PUBLIC_HOST:
+    raise RuntimeError("STOCK_LAB_MCP_PUBLIC_URL must include a hostname")
 backend_parsed = urlparse(BACKEND_URL)
 if backend_parsed.scheme != "https" and backend_parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
     raise RuntimeError("STOCK_LAB_BACKEND_URL must use HTTPS outside local development")
@@ -152,7 +157,7 @@ def html_form(tx_id: str, email: str = "", sent: bool = False, error: str = "") 
         f"<input type='hidden' name='tx_id' value='{safe_tx}'>"
         "<label>邮箱<br><input required type='email' name='email' autocomplete='email' "
         f"value='{safe_email}' style='width:100%;padding:.6rem'></label><br><br>"
-        "<button name='action' value='send_code' type='submit'>发送验证码</button><br><br>"
+        "<button name='action' value='send_code' type='submit' formnovalidate>发送验证码</button><br><br>"
         "<label>邮箱验证码<br><input required inputmode='numeric' name='verify_code' "
         "autocomplete='one-time-code' style='width:100%;padding:.6rem'></label><br><br>"
         "<button name='action' value='authorize' type='submit'>授权只读访问</button></form>"
@@ -248,7 +253,14 @@ class MCPAuthMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
-mcp = FastMCP("Stock Lab Portfolio", stateless_http=True)
+mcp = FastMCP(
+    "Stock Lab Portfolio",
+    stateless_http=True,
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[PUBLIC_HOST, f"{PUBLIC_HOST}:*"],
+    ),
+)
 
 
 @mcp.tool()
@@ -515,6 +527,16 @@ async def health(_: Request) -> JSONResponse:
 
 initialize_store()
 protocol_app = mcp.streamable_http_app()
+
+
+@asynccontextmanager
+async def lifespan(_: Starlette):
+    # A mounted Starlette sub-application does not run its own lifespan.
+    # Start the MCP session manager from the host application instead.
+    async with mcp.session_manager.run():
+        yield
+
+
 app = Starlette(
     routes=[
         Route("/healthz", health, methods=["GET"]),
@@ -523,7 +545,10 @@ app = Starlette(
         Route("/register", register_client, methods=["POST"]),
         Route("/authorize", authorize, methods=["GET", "POST"]),
         Route("/token", token, methods=["POST"]),
-        Mount("/mcp", app=protocol_app),
+        # FastMCP's app already serves its protocol endpoint at /mcp.
+        # Mount it at the root after the OAuth routes to preserve that path.
+        Mount("/", app=protocol_app),
     ],
     middleware=[Middleware(MCPAuthMiddleware)],
+    lifespan=lifespan,
 )

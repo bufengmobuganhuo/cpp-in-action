@@ -4,7 +4,7 @@ This service exposes read-only portfolio tools over Streamable HTTP and provides
 
 ## Runtime configuration
 
-Copy `.env.example` to a private environment file and set:
+Copy `.env.example` to `/etc/stock-lab-mcp/mcp.env` (or another private path referenced by systemd) and set:
 
 - `STOCK_LAB_MCP_PUBLIC_URL`: public HTTPS origin, without `/mcp`.
 - `STOCK_LAB_BACKEND_URL`: HTTPS API origin for the C++ backend.
@@ -14,7 +14,7 @@ Copy `.env.example` to a private environment file and set:
 
 Configure the C++ backend with `JWT_SECRET`, `STOCK_LAB_AI_JWT_SECRET`, and `STOCK_LAB_MCP_AUDIENCE`. The audience value must exactly equal `STOCK_LAB_MCP_PUBLIC_URL`. Keep the JWT keys out of Git and out of the plugin ZIP.
 
-The authorization-code and pending-login state is held in process memory, so run one Uvicorn worker. OAuth client registrations persist in SQLite. The service is stateless for portfolio data and does not cache backend responses.
+The authorization-code and pending-login state is held in process memory, so run one Uvicorn worker. OAuth client registrations persist in SQLite. Keep the service code and virtual environment outside the backend release directory, for example under `/opt/stock-lab-mcp/current` and `/opt/stock-lab-mcp/venv`. The service is stateless for portfolio data and does not cache backend responses.
 
 ## Run locally
 
