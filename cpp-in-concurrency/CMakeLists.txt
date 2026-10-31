@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 4.3)
+cmake_minimum_required(VERSION 4.2.2)
 project(cpp_in_concurrency)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -15,6 +15,20 @@ add_executable(cpp_in_concurrency main.cpp
         chapter05/SpinLockMutex.cpp
         chapter05/MemoryOrderSeqCst.cpp
         chapter05/MemoryOrderAcqRel.cpp
+        chapter05/MemoryOrderAcqAndRel.cpp
+        chapter06/ThreadSafeLinkedQueue01.h
+        chapter06/ThreadSafeLookupTable.h
+        chapter06/ThreadSafeList.h
+        chapter06/ThreadSafeList.h
+        chapter06/ThreadSafeLinkedQueue01.cpp
+        chapter06/ThreadSafeList.cpp
+        chapter06/ThreadSafeLookupTable.cpp
+        chapter07/ThreadSafeLockFreeStack.cpp
+        chapter07/ThreadSafeLockFreeStack.h
+        chapter07/SharedPtrThreadSafeLockFreeStack.cpp
+        chapter07/SharedPtrThreadSafeLockFreeStack.h
+        chapter07/TernalCountThreadSafeLockFreeStack.cpp
+        chapter07/TernalCountThreadSafeLockFreeStack.h
         chapter05/MemoryOrderAcqAndRel.cpp
         chapter06/ThreadSafeQueue.cpp
         chapter06/ThreadSafeQueue.h

@@ -59,6 +59,9 @@ DB_USERNAME
 DB_PASSWORD
 FINNHUB_TOKEN
 MAIL_API_KEY
+JWT_SECRET
+STOCK_LAB_AI_JWT_SECRET (仅启用 ChatGPT MCP 时)
+STOCK_LAB_MCP_AUDIENCE (仅启用 ChatGPT MCP 时)
 ```
 
 `config/config.prod.json` 使用 `DB_USERNAME` 和 `DB_PASSWORD`，`.env` 中的变量名需与之保持一致。
@@ -368,7 +371,16 @@ DB_PASSWORD=your-database-password
 
 FINNHUB_TOKEN=your-finnhub-token
 MAIL_API_KEY=your-resend-api-key
+
+# Generate a new private signing key with: openssl rand -hex 64
+JWT_SECRET=replace-with-a-new-random-signing-key
+
+# Use the same AI JWT secret and audience in the backend and MCP service.
+STOCK_LAB_AI_JWT_SECRET=your-random-secret-at-least-32-characters
+STOCK_LAB_MCP_AUDIENCE=https://mengyv.com
 ```
+
+`JWT_SECRET` replaces a signing key that was embedded in `utils/JwtUtils.h`; generate a new private key because the old value was present in source. Existing login tokens will become invalid and users must log in again. `STOCK_LAB_AI_JWT_SECRET` signs 30-day, read-only tokens and must match the MCP service environment. Rotating it revokes all issued AI tokens.
 
 设置权限：
 
@@ -477,7 +489,7 @@ curl -i http://127.0.0.1:8088/api/auth/verifyCode \
 
 ```bash
 cd /opt/stock-lab/backend/current
-grep -E '^(PROFILES_ACTIVE|STOCK_LAB_ENV|DB_HOST|DB_NAME|DB_USERNAME|DB_PASSWORD|FINNHUB_TOKEN|MAIL_API_KEY)=' .env \
+grep -E '^(PROFILES_ACTIVE|STOCK_LAB_ENV|DB_HOST|DB_NAME|DB_USERNAME|DB_PASSWORD|FINNHUB_TOKEN|MAIL_API_KEY|JWT_SECRET|STOCK_LAB_AI_JWT_SECRET|STOCK_LAB_MCP_AUDIENCE)=' .env \
   | sed -E 's/=.*/=***MASKED***/'
 ls -la config/
 ls -la templates/email/
@@ -603,6 +615,18 @@ curl -i http://your-domain.com/api/auth/verifyCode \
   -H 'Content-Type: application/json' \
   -d '{}'
 ```
+
+### 4. ChatGPT Stock Lab MCP
+
+The optional MCP service listens on `127.0.0.1:8090` and should be exposed only through HTTPS. For this deployment, use the existing host `mengyv.com`: MCP is `https://mengyv.com/mcp`, while the OAuth issuer and resource audience are `https://mengyv.com`. Proxy `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/authorize`, `/token`, `/register`, `/healthz`, and `/mcp` to `http://127.0.0.1:8090`. Add the locations from `mcp/stock_lab_mcp/deploy/nginx-mengyv-locations.example.conf` inside the existing HTTPS server block, before the SPA fallback. Configure `STOCK_LAB_MCP_PUBLIC_URL` and `STOCK_LAB_MCP_AUDIENCE` as `https://mengyv.com`, and set `STOCK_LAB_BACKEND_URL=https://mengyv.com`.
+
+Install Python dependencies from `mcp/stock_lab_mcp/requirements.txt`, create `/var/lib/stock-lab-mcp` owned by the service user, and store `/etc/stock-lab/mcp.env` outside the plugin ZIP with mode `600`. Adapt `mcp/stock_lab_mcp/deploy/stock-lab-mcp.service.example`, run one Uvicorn worker, and do not expose port `8090` publicly. The service uses in-memory short-lived OAuth state, so multiple workers or replicas are not supported. After the HTTPS endpoint is live, build the plugin package with:
+
+```bash
+python3 plugins/stock-lab/package_plugin.py --mcp-url https://mengyv.com/mcp --output /tmp/stock-lab-portfolio.zip
+```
+
+Upload that ZIP in ChatGPT, connect using OAuth, request an email verification code, and authorize read-only access. The resulting token is limited to `GET` requests for portfolio reads. The MCP tool set contains no transaction or plan mutation operations.
 
 这里先验证 Nginx 到后端的代理链路。需要验证数据库和邮件时，参照“七、手动启动验证”使用已加入白名单的邮箱。
 
