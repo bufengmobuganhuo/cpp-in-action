@@ -620,7 +620,16 @@ curl -i http://your-domain.com/api/auth/verifyCode \
 
 The optional MCP service listens on `127.0.0.1:8090` and should be exposed only through HTTPS. For this deployment, use the existing host `mengyv.com`: MCP is `https://mengyv.com/mcp`, while the OAuth issuer and resource audience are `https://mengyv.com`. Proxy `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/authorize`, `/token`, `/register`, `/healthz`, and `/mcp` to `http://127.0.0.1:8090`. Add the locations from `mcp/stock_lab_mcp/deploy/nginx-mengyv-locations.example.conf` inside the existing HTTPS server block, before the SPA fallback. Configure `STOCK_LAB_MCP_PUBLIC_URL` and `STOCK_LAB_MCP_AUDIENCE` as `https://mengyv.com`, and set `STOCK_LAB_BACKEND_URL=https://mengyv.com`.
 
-Install Python dependencies from `mcp/stock_lab_mcp/requirements.txt`, create `/var/lib/stock-lab-mcp` owned by the service user, and store `/etc/stock-lab/mcp.env` outside the plugin ZIP with mode `600`. Adapt `mcp/stock_lab_mcp/deploy/stock-lab-mcp.service.example`, run one Uvicorn worker, and do not expose port `8090` publicly. The service uses in-memory short-lived OAuth state, so multiple workers or replicas are not supported. After the HTTPS endpoint is live, build the plugin package with:
+Keep the MCP deployment outside the backend release directory so replacing `/opt/stock-lab/backend/current` cannot remove it:
+
+```text
+/opt/stock-lab-mcp/current/    MCP Python source
+/opt/stock-lab-mcp/venv/       Python virtual environment
+/etc/stock-lab-mcp/mcp.env     MCP runtime secrets and URLs
+/var/lib/stock-lab-mcp/        OAuth client state
+```
+
+Copy the contents of `mcp/stock_lab_mcp/` into `/opt/stock-lab-mcp/current/`. Install dependencies from `/opt/stock-lab-mcp/current/requirements.txt`, create `/var/lib/stock-lab-mcp` owned by the service user, and store `/etc/stock-lab-mcp/mcp.env` with mode `600`. Adapt `mcp/stock_lab_mcp/deploy/stock-lab-mcp.service.example`, run one Uvicorn worker, and do not expose port `8090` publicly. The service uses in-memory short-lived OAuth state, so multiple workers or replicas are not supported. Replacing the backend release will not remove the MCP process or its code, although MCP queries still depend on the backend API being available. After the HTTPS endpoint is live, build the plugin package with:
 
 ```bash
 python3 plugins/stock-lab/package_plugin.py --mcp-url https://mengyv.com/mcp --output /tmp/stock-lab-portfolio.zip

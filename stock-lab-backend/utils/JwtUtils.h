@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <stdexcept>
-#include <vector>
 #include <jwt-cpp/jwt.h>
 #include <jwt-cpp/traits/open-source-parsers-jsoncpp/traits.h>
 
@@ -48,12 +47,14 @@ namespace util
             {
                 throw std::runtime_error("missing read-only token audience");
             }
+            Json::Value audience_claim(Json::arrayValue);
+            audience_claim.append(audience);
             return jwt::create<JwtTraits>()
                 .set_subject(std::to_string(user_id))
                 .set_issuer("stock-lab-backend")
-                .set_audience(std::vector<std::string>{audience})
-                .set_payload_claim("scope", jwt::claim(std::string("portfolio:read")))
-                .set_payload_claim("read_only", jwt::claim(true))
+                .set_audience(JwtTraits::array_type(audience_claim))
+                .set_payload_claim("scope", JwtTraits::value_type("portfolio:read"))
+                .set_payload_claim("read_only", JwtTraits::value_type(true))
                 .set_issued_at(std::chrono::system_clock::now())
                 .set_expires_at(expire_at)
                 .sign(jwt::algorithm::hs512{required_secret("STOCK_LAB_AI_JWT_SECRET")});

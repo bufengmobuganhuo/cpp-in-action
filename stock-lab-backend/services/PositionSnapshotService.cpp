@@ -15,21 +15,31 @@
 void service::PositionSnapshotService::get_position_snapshots(int64_t user_id, ResponseCallback callback)
 {
     auto resp_callback_ptr = std::make_shared<ResponseCallback>(callback);
-    position_snapshot_repository_.select_by_user_id(
+    position_snapshot_repository_.select_all_by_user_id(
         user_id,
-        enums::name(enums::HOLDING),
         [resp_callback_ptr, this] (std::vector<drogon_model::stock_lab::PositionSnapshot> position_snapshots)
         {
             util::Decimal total_net_investment_amount = 0;
+            util::Decimal total_floating_profit = 0;
+            util::Decimal cumulative_profit = 0;
             std::vector<std::pair<vo::PositionSnapshotDetailVo, util::Decimal>> result;
             for (const auto& position_snapshot : position_snapshots)
             {
-                vo::PositionSnapshotDetailVo detail_vo = vo::PositionSnapshotDetailVo::from_model(position_snapshot);
-
                 util::Decimal total_buy_amount(position_snapshot.getValueOfTotalBuyAmount());
                 util::Decimal total_sell_amount(position_snapshot.getValueOfTotalSellAmount());
                 util::Decimal commission(position_snapshot.getValueOfCommission());
                 util::Decimal position_quantity(position_snapshot.getValueOfPositionQuantity());
+
+                // Sell proceeds minus lifetime cost and fees gives realized P/L for liquidated
+                // snapshots, and the realized component for partially sold holdings.
+                util::Decimal snapshot_profit = total_sell_amount - total_buy_amount - commission;
+                cumulative_profit += snapshot_profit;
+                if (position_snapshot.getValueOfStatus() != enums::name(enums::HOLDING))
+                {
+                    continue;
+                }
+
+                vo::PositionSnapshotDetailVo detail_vo = vo::PositionSnapshotDetailVo::from_model(position_snapshot);
 
                 util::Decimal net_investment_amount = total_buy_amount - total_sell_amount + commission;
                 detail_vo.net_investment_amount_ = util::format_decimal(net_investment_amount);
@@ -45,9 +55,13 @@ void service::PositionSnapshotService::get_position_snapshots(int64_t user_id, R
                 util::Decimal latest_price = quote.value().latest_price_;
                 detail_vo.latest_price_ = util::format_decimal(latest_price);
 
+                util::Decimal current_market_value = latest_price * position_quantity;
                 util::Decimal price_spread = latest_price - diluted_cost;
                 util::Decimal total_profit = price_spread * position_quantity;
                 detail_vo.total_profit_ = util::format_decimal(total_profit);
+                snapshot_profit += current_market_value;
+                cumulative_profit += current_market_value;
+                detail_vo.cumulative_profit_ = util::format_decimal(snapshot_profit);
 
                 util::Decimal ref_return_rate = total_profit / total_buy_amount * 100;
                 detail_vo.ref_return_rate_ = util::format_decimal(ref_return_rate);
@@ -59,6 +73,7 @@ void service::PositionSnapshotService::get_position_snapshots(int64_t user_id, R
                 }
 
                 total_net_investment_amount += net_investment_amount;
+                total_floating_profit += total_profit;
                 result.emplace_back(std::move(detail_vo), net_investment_amount);
             }
 
@@ -79,13 +94,15 @@ void service::PositionSnapshotService::get_position_snapshots(int64_t user_id, R
                     });
             }
             Json::Value position_details(Json::arrayValue);
-                        for (const auto& item : result)
-                        {
-                            position_details.append(item.first.to_json());
-                        }
+            for (const auto& item : result)
+            {
+                position_details.append(item.first.to_json());
+            }
             Json::Value data;
             data["totalNetInvestmentAmount"] =
                 util::format_decimal(total_net_investment_amount);
+            data["totalFloatingProfit"] = util::format_decimal(total_floating_profit);
+            data["cumulativeProfit"] = util::format_decimal(cumulative_profit);
             data["positionDetails"] = position_details;
 
             (*resp_callback_ptr)(dto::JsonResult::ok(data));

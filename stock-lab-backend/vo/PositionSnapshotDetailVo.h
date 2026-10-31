@@ -23,6 +23,7 @@ namespace vo
         std::string ratio_;
         std::string latest_price_;
         std::string total_profit_;
+        std::string cumulative_profit_;
         std::string ref_return_rate_;
         std::string true_return_rate_;
 
@@ -64,6 +65,7 @@ namespace vo
             root["ratio"] = ratio_;
             root["latestPrice"] = latest_price_;
             root["totalProfit"] = total_profit_;
+            root["cumulativeProfit"] = cumulative_profit_;
             root["refReturnRate"] = ref_return_rate_;
             root["trueReturnRate"] = true_return_rate_;
             root["createdAt"] = created_at_;
