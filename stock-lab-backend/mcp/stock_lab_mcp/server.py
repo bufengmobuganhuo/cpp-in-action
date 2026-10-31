@@ -1,0 +1,529 @@
+"""Remote read-only MCP and OAuth bridge for Stock Lab."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import html
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+from contextvars import ContextVar
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode, urlparse
+from datetime import date
+
+import httpx
+import jwt
+from mcp.server.fastmcp import FastMCP
+from dotenv import load_dotenv
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Mount, Route
+
+load_dotenv()
+
+
+def env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+BACKEND_URL = env("STOCK_LAB_BACKEND_URL").rstrip("/")
+PUBLIC_URL = env("STOCK_LAB_MCP_PUBLIC_URL").rstrip("/")
+AI_JWT_SECRET = env("STOCK_LAB_AI_JWT_SECRET")
+if len(AI_JWT_SECRET) < 32:
+    raise RuntimeError("STOCK_LAB_AI_JWT_SECRET must contain at least 32 characters")
+STATE_DB = os.environ.get("STOCK_LAB_MCP_STATE_DB", "./stock-lab-mcp-state.sqlite3")
+VERIFY_TLS = os.environ.get("STOCK_LAB_VERIFY_TLS", "true").lower() not in {"0", "false", "no"}
+ALLOWED_REDIRECT_HOSTS = {"chatgpt.com", "chat.openai.com"}
+if urlparse(PUBLIC_URL).scheme != "https" or not urlparse(PUBLIC_URL).hostname:
+    raise RuntimeError("STOCK_LAB_MCP_PUBLIC_URL must be a public HTTPS origin")
+if urlparse(PUBLIC_URL).path not in {"", "/"}:
+    raise RuntimeError("STOCK_LAB_MCP_PUBLIC_URL must not contain a path")
+backend_parsed = urlparse(BACKEND_URL)
+if backend_parsed.scheme != "https" and backend_parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+    raise RuntimeError("STOCK_LAB_BACKEND_URL must use HTTPS outside local development")
+RESOURCE_METADATA_URL = f"{PUBLIC_URL}/.well-known/oauth-protected-resource"
+AUTHORIZATION_METADATA_URL = f"{PUBLIC_URL}/.well-known/oauth-authorization-server"
+AI_SCOPE = "portfolio:read"
+ACCESS_TOKEN_CONTEXT: ContextVar[str | None] = ContextVar("stock_lab_access_token", default=None)
+
+
+@dataclass
+class OAuthTransaction:
+    client_id: str
+    redirect_uri: str
+    state: str
+    code_challenge: str
+    resource: str
+    scope: str
+    created_at: float
+    email: str = ""
+    code_sent: bool = False
+
+
+@dataclass
+class AuthorizationCode:
+    client_id: str
+    redirect_uri: str
+    code_challenge: str
+    resource: str
+    scope: str
+    access_token: str
+    expires_at: int
+    created_at: float
+
+
+transactions: dict[str, OAuthTransaction] = {}
+authorization_codes: dict[str, AuthorizationCode] = {}
+state_lock = asyncio.Lock()
+
+
+def initialize_store() -> None:
+    state_parent = Path(STATE_DB).expanduser().resolve().parent
+    state_parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(STATE_DB) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS oauth_clients "
+            "(client_id TEXT PRIMARY KEY, redirect_uris TEXT NOT NULL, created_at INTEGER NOT NULL)"
+        )
+        db.commit()
+    Path(STATE_DB).expanduser().resolve().chmod(0o600)
+
+
+def clean_ephemeral_state() -> None:
+    now = time.time()
+    for key, tx in list(transactions.items()):
+        if now - tx.created_at > 600:
+            transactions.pop(key, None)
+    for key, auth_code in list(authorization_codes.items()):
+        if now - auth_code.created_at > 300:
+            authorization_codes.pop(key, None)
+
+
+def valid_chatgpt_redirect(uri: str) -> bool:
+    parsed = urlparse(uri)
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname in ALLOWED_REDIRECT_HOSTS
+        and (parsed.path.startswith("/connector/") or
+             parsed.path == "/connector_platform_oauth_redirect")
+        and not parsed.username
+        and not parsed.password
+        and not parsed.fragment
+    )
+
+
+def json_error(error: str, status: int = 400) -> JSONResponse:
+    return JSONResponse({"error": error}, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+def page(title: str, contents: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<title>{html.escape(title)}</title><body style='font:16px system-ui;max-width:34rem;"
+        "margin:4rem auto;padding:0 1rem;color:#222'>"
+        f"<h1 style='font-size:1.4rem'>{html.escape(title)}</h1>{contents}</body></html>",
+        status_code=status,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+def html_form(tx_id: str, email: str = "", sent: bool = False, error: str = "") -> HTMLResponse:
+    safe_tx = html.escape(tx_id, quote=True)
+    safe_email = html.escape(email, quote=True)
+    message = "<p>验证码已发送，请查收邮件。</p>" if sent else ""
+    error_block = f"<p role='alert' style='color:#b42318'>{html.escape(error)}</p>" if error else ""
+    contents = (
+        "<p>登录 Stock Lab 后，ChatGPT 只能读取你的持仓、定投计划和交易记录。</p>"
+        f"{message}{error_block}<form method='post' action='/authorize'>"
+        f"<input type='hidden' name='tx_id' value='{safe_tx}'>"
+        "<label>邮箱<br><input required type='email' name='email' autocomplete='email' "
+        f"value='{safe_email}' style='width:100%;padding:.6rem'></label><br><br>"
+        "<button name='action' value='send_code' type='submit'>发送验证码</button><br><br>"
+        "<label>邮箱验证码<br><input required inputmode='numeric' name='verify_code' "
+        "autocomplete='one-time-code' style='width:100%;padding:.6rem'></label><br><br>"
+        "<button name='action' value='authorize' type='submit'>授权只读访问</button></form>"
+    )
+    return page("连接 Stock Lab", contents)
+
+
+def result_data(payload: Any) -> Any:
+    if not isinstance(payload, dict):
+        raise RuntimeError("Unexpected response from Stock Lab backend")
+    if payload.get("code") != 0:
+        msg = str(payload.get("msg", "backend request failed"))
+        raise RuntimeError(f"Stock Lab backend rejected the request: {msg}")
+    return payload.get("data")
+
+
+async def backend_post(path: str, body: dict[str, Any], token: str | None = None) -> dict[str, Any]:
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    async with httpx.AsyncClient(timeout=20, verify=VERIFY_TLS) as client:
+        response = await client.post(f"{BACKEND_URL}{path}", json=body, headers=headers)
+    response.raise_for_status()
+    payload = response.json()
+    result_data(payload)
+    return payload
+
+
+async def backend_get(path: str, params: dict[str, Any] | None = None) -> Any:
+    token = ACCESS_TOKEN_CONTEXT.get()
+    if not token:
+        raise RuntimeError("No authenticated Stock Lab access token")
+    async with httpx.AsyncClient(timeout=30, verify=VERIFY_TLS) as client:
+        response = await client.get(
+            f"{BACKEND_URL}{path}",
+            params=params,
+            headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
+        )
+    response.raise_for_status()
+    return result_data(response.json())
+
+
+def decode_read_token(token: str) -> dict[str, Any]:
+    claims = jwt.decode(
+        token,
+        AI_JWT_SECRET,
+        algorithms=["HS512"],
+        audience=PUBLIC_URL,
+        issuer="stock-lab-backend",
+        options={"require": ["sub", "exp", "iat", "iss", "aud", "scope", "read_only"]},
+    )
+    if claims.get("scope") != AI_SCOPE or claims.get("read_only") is not True:
+        raise jwt.InvalidTokenError("read-only scope is required")
+    return claims
+
+
+class MCPAuthMiddleware:
+    def __init__(self, app: Any):
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/mcp"):
+            await self.app(scope, receive, send)
+            return
+
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        raw = headers.get(b"authorization", b"").decode("latin-1")
+        if not raw.startswith("Bearer "):
+            await self._unauthorized(send)
+            return
+        token = raw[7:].strip()
+        try:
+            decode_read_token(token)
+        except Exception:
+            await self._unauthorized(send)
+            return
+
+        marker = ACCESS_TOKEN_CONTEXT.set(token)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            ACCESS_TOKEN_CONTEXT.reset(marker)
+
+    @staticmethod
+    async def _unauthorized(send: Any) -> None:
+        body = b'{"error":"authorization_required"}'
+        challenge = f'Bearer resource_metadata="{RESOURCE_METADATA_URL}", scope="{AI_SCOPE}"'
+        await send({"type": "http.response.start", "status": 401, "headers": [
+            (b"content-type", b"application/json"),
+            (b"cache-control", b"no-store"),
+            (b"www-authenticate", challenge.encode("latin-1")),
+        ]})
+        await send({"type": "http.response.body", "body": body})
+
+
+mcp = FastMCP("Stock Lab Portfolio", stateless_http=True)
+
+
+@mcp.tool()
+async def get_positions() -> dict[str, Any]:
+    """Read the signed-in user's current holdings and portfolio valuation."""
+    return await backend_get("/api/position-snapshot/list")
+
+
+@mcp.tool()
+async def get_transaction_plans(page_num: int = 1, page_size: int = 50) -> dict[str, Any]:
+    """Read the signed-in user's dollar-cost-averaging plans."""
+    if page_num < 1 or page_size < 1 or page_size > 100:
+        raise ValueError("page_num must be positive; page_size must be from 1 to 100")
+    data = await backend_get(
+        "/api/transaction/plan/list", {"pageNum": page_num, "pageSize": page_size}
+    )
+    return data if isinstance(data, dict) else {"data": data}
+
+
+@mcp.tool()
+async def get_transactions(
+    start_date: str,
+    end_date: str,
+    plan_id: int | None = None,
+    page_size: int = 50,
+    last_id: int = 9223372036854775807,
+) -> dict[str, Any]:
+    """Read transactions in an inclusive YYYY-MM-DD range. Pass next_last_id to fetch an older page."""
+    if page_size < 1 or page_size > 100:
+        raise ValueError("page_size must be from 1 to 100")
+    if not start_date or not end_date:
+        raise ValueError("start_date and end_date are required in YYYY-MM-DD format")
+    try:
+        start_value = date.fromisoformat(start_date)
+        end_value = date.fromisoformat(end_date)
+    except ValueError as exc:
+        raise ValueError("dates must use YYYY-MM-DD format") from exc
+    if end_value < start_value:
+        raise ValueError("end_date must not be earlier than start_date")
+    path = "/api/transaction/record/list-by-plan" if plan_id is not None else "/api/transaction/record/list"
+    params: dict[str, Any] = {
+        "startDate": start_date,
+        "endDate": end_date,
+        "lastId": last_id,
+        "pageSize": page_size,
+    }
+    if plan_id is not None:
+        params["planId"] = plan_id
+    data = await backend_get(path, params)
+    if not isinstance(data, dict):
+        return {"data": data}
+    rows = data.get("data", [])
+    ids: list[int] = []
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            ids.append(int(row["id"]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    data["nextLastId"] = min(ids) if ids else None
+    data["hasMore"] = int(data.get("total", 0)) > len(rows)
+    return data
+
+
+@mcp.tool()
+async def get_plan_statistics(plan_id: int) -> dict[str, Any]:
+    """Read aggregate investment statistics for one plan owned by the signed-in user."""
+    if plan_id <= 0:
+        raise ValueError("plan_id must be positive")
+    data = await backend_get("/api/transaction/record/statistic", {"planId": plan_id})
+    return data if isinstance(data, dict) else {"data": data}
+
+
+def oauth_client(client_id: str) -> list[str] | None:
+    with sqlite3.connect(STATE_DB) as db:
+        row = db.execute(
+            "SELECT redirect_uris FROM oauth_clients WHERE client_id = ?", (client_id,)
+        ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+async def protected_resource(_: Request) -> JSONResponse:
+    return JSONResponse({
+        "resource": PUBLIC_URL,
+        "authorization_servers": [PUBLIC_URL],
+        "scopes_supported": [AI_SCOPE],
+        "resource_documentation": f"{PUBLIC_URL}/",
+    }, headers={"Cache-Control": "public, max-age=300"})
+
+
+async def authorization_server_metadata(_: Request) -> JSONResponse:
+    return JSONResponse({
+        "issuer": PUBLIC_URL,
+        "authorization_response_iss_parameter_supported": True,
+        "authorization_endpoint": f"{PUBLIC_URL}/authorize",
+        "token_endpoint": f"{PUBLIC_URL}/token",
+        "registration_endpoint": f"{PUBLIC_URL}/register",
+        "client_id_metadata_document_supported": False,
+        "token_endpoint_auth_methods_supported": ["none"],
+        "grant_types_supported": ["authorization_code"],
+        "response_types_supported": ["code"],
+        "code_challenge_methods_supported": ["S256"],
+        "scopes_supported": [AI_SCOPE],
+    }, headers={"Cache-Control": "public, max-age=300"})
+
+
+async def register_client(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+        redirect_uris = body.get("redirect_uris")
+        if not isinstance(redirect_uris, list) or not redirect_uris:
+            return json_error("invalid_redirect_uri")
+        if any(not isinstance(uri, str) or not valid_chatgpt_redirect(uri) for uri in redirect_uris):
+            return json_error("invalid_redirect_uri")
+        client_id = "stocklab-" + secrets.token_urlsafe(24)
+        with sqlite3.connect(STATE_DB) as db:
+            db.execute(
+                "INSERT INTO oauth_clients(client_id, redirect_uris, created_at) VALUES (?, ?, ?)",
+                (client_id, json.dumps(redirect_uris), int(time.time())),
+            )
+            db.commit()
+        return JSONResponse({
+            "client_id": client_id,
+            "client_name": str(body.get("client_name") or "ChatGPT Stock Lab"),
+            "redirect_uris": redirect_uris,
+            "grant_types": ["authorization_code"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        }, status_code=201, headers={"Cache-Control": "no-store"})
+    except Exception:
+        return json_error("invalid_client_metadata")
+
+
+def oauth_error_redirect(uri: str, state: str, error: str) -> RedirectResponse:
+    query = {"error": error, "state": state, "iss": PUBLIC_URL}
+    separator = "&" if "?" in uri else "?"
+    return RedirectResponse(uri + separator + urlencode(query), status_code=302)
+
+
+async def authorize(request: Request) -> Response:
+    if request.method == "GET":
+        query = request.query_params
+        client_id = query.get("client_id", "")
+        redirect_uri = query.get("redirect_uri", "")
+        registered = oauth_client(client_id)
+        if registered is None or redirect_uri not in registered:
+            return json_error("invalid_client")
+        if query.get("response_type") != "code":
+            return oauth_error_redirect(redirect_uri, query.get("state", ""), "unsupported_response_type")
+        if query.get("code_challenge_method") != "S256" or not query.get("code_challenge"):
+            return oauth_error_redirect(redirect_uri, query.get("state", ""), "invalid_request")
+        if re.fullmatch(r"[A-Za-z0-9_-]{43,128}", query.get("code_challenge", "")) is None:
+            return oauth_error_redirect(redirect_uri, query.get("state", ""), "invalid_request")
+        resource = query.get("resource", "")
+        if resource != PUBLIC_URL:
+            return oauth_error_redirect(redirect_uri, query.get("state", ""), "invalid_target")
+        requested_scopes = set(query.get("scope", AI_SCOPE).split())
+        if requested_scopes - {AI_SCOPE}:
+            return oauth_error_redirect(redirect_uri, query.get("state", ""), "invalid_scope")
+        if not query.get("state"):
+            return oauth_error_redirect(redirect_uri, "", "invalid_request")
+        tx_id = secrets.token_urlsafe(32)
+        async with state_lock:
+            clean_ephemeral_state()
+            transactions[tx_id] = OAuthTransaction(
+                client_id=client_id,
+                redirect_uri=redirect_uri,
+                state=query["state"],
+                code_challenge=query["code_challenge"],
+                resource=resource,
+                scope=AI_SCOPE,
+                created_at=time.time(),
+            )
+        return html_form(tx_id)
+
+    form = await request.form()
+    tx_id = str(form.get("tx_id", ""))
+    action = str(form.get("action", ""))
+    email = str(form.get("email", "")).strip()
+    async with state_lock:
+        tx = transactions.get(tx_id)
+    if tx is None or time.time() - tx.created_at > 600:
+        return page("授权已过期", "<p>请返回 ChatGPT 重新发起连接。</p>", status=400)
+    if tx.email and tx.email != email:
+        return html_form(tx_id, email, error="邮箱与验证码请求不一致。")
+
+    if action == "send_code":
+        if not email:
+            return html_form(tx_id, error="请输入邮箱。")
+        try:
+            await backend_post("/api/auth/verifyCode", {"email": email, "verifyCode": ""})
+        except Exception:
+            return html_form(tx_id, email, error="无法发送验证码，请检查邮箱或稍后重试。")
+        tx.email = email
+        tx.code_sent = True
+        return html_form(tx_id, email, sent=True)
+
+    if action != "authorize" or not tx.code_sent:
+        return html_form(tx_id, email, error="请先申请邮箱验证码。")
+    verify_code = str(form.get("verify_code", "")).strip()
+    if re.fullmatch(r"[0-9]{6}", verify_code) is None:
+        return html_form(tx_id, email, sent=True, error="请输入 6 位数字验证码。")
+    try:
+        login_payload = await backend_post(
+            "/api/auth/login", {"email": email, "verifyCode": verify_code}
+        )
+        full_token = str(result_data(login_payload)["token"])
+        ai_payload = await backend_post("/api/auth/ai-token", {}, token=full_token)
+        ai_data = result_data(ai_payload)
+        read_token = str(ai_data["accessToken"])
+        claims = decode_read_token(read_token)
+    except Exception:
+        return html_form(tx_id, email, sent=True, error="验证码无效或授权失败，请重新申请验证码。")
+
+    code = secrets.token_urlsafe(32)
+    async with state_lock:
+        transactions.pop(tx_id, None)
+        authorization_codes[hashlib.sha256(code.encode()).hexdigest()] = AuthorizationCode(
+            client_id=tx.client_id,
+            redirect_uri=tx.redirect_uri,
+            code_challenge=tx.code_challenge,
+            resource=tx.resource,
+            scope=tx.scope,
+            access_token=read_token,
+            expires_at=int(claims["exp"]),
+            created_at=time.time(),
+        )
+    query = {"code": code, "state": tx.state, "iss": PUBLIC_URL}
+    separator = "&" if "?" in tx.redirect_uri else "?"
+    return RedirectResponse(tx.redirect_uri + separator + urlencode(query), status_code=302)
+
+
+async def token(request: Request) -> JSONResponse:
+    form = await request.form()
+    if str(form.get("grant_type", "")) != "authorization_code":
+        return json_error("unsupported_grant_type")
+    code = str(form.get("code", ""))
+    client_id = str(form.get("client_id", ""))
+    redirect_uri = str(form.get("redirect_uri", ""))
+    verifier = str(form.get("code_verifier", ""))
+    resource = str(form.get("resource", ""))
+    key = hashlib.sha256(code.encode()).hexdigest()
+    async with state_lock:
+        record = authorization_codes.get(key)
+    if record is None or time.time() - record.created_at > 300:
+        return json_error("invalid_grant")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    if (re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier) is None or
+        record.client_id != client_id or record.redirect_uri != redirect_uri or
+        record.code_challenge != challenge or record.resource != resource or resource != PUBLIC_URL):
+        return json_error("invalid_grant")
+    async with state_lock:
+        authorization_codes.pop(key, None)
+    return JSONResponse({
+        "access_token": record.access_token,
+        "token_type": "Bearer",
+        "expires_in": max(0, record.expires_at - int(time.time())),
+        "scope": record.scope,
+    }, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+
+async def health(_: Request) -> JSONResponse:
+    return JSONResponse({"status": "ok"})
+
+
+initialize_store()
+protocol_app = mcp.streamable_http_app()
+app = Starlette(
+    routes=[
+        Route("/healthz", health, methods=["GET"]),
+        Route("/.well-known/oauth-protected-resource", protected_resource, methods=["GET"]),
+        Route("/.well-known/oauth-authorization-server", authorization_server_metadata, methods=["GET"]),
+        Route("/register", register_client, methods=["POST"]),
+        Route("/authorize", authorize, methods=["GET", "POST"]),
+        Route("/token", token, methods=["POST"]),
+        Mount("/mcp", app=protocol_app),
+    ],
+    middleware=[Middleware(MCPAuthMiddleware)],
+)

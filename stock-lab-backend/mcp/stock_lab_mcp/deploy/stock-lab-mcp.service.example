@@ -1,0 +1,24 @@
+[Unit]
+Description=Stock Lab read-only MCP service
+After=network.target
+
+[Service]
+Type=simple
+User=ec2-user
+Group=ec2-user
+WorkingDirectory=/opt/stock-lab/backend/current/mcp/stock_lab_mcp
+EnvironmentFile=/etc/stock-lab/mcp.env
+ExecStart=/opt/stock-lab/mcp-venv/bin/uvicorn server:app --host 127.0.0.1 --port 8090 --workers 1
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/stock-lab-mcp
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "stock-lab": {
+      "type": "streamable-http",
+      "url": "__STOCK_LAB_MCP_URL__",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "baseScopes": ["portfolio:read"]
+          }
+        }
+      }
+    }
+  }
+}

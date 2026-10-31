@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "stock-lab-portfolio",
+  "version": "1.0.0",
+  "description": "Read your Stock Lab positions, investment plans, transactions, and plan statistics.",
+  "author": {
+    "name": "Stock Lab"
+  },
+  "keywords": ["stocks", "portfolio", "positions", "transactions", "dollar-cost-averaging"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Stock Lab",
+        "shortDescription": "Query your recorded portfolio",
+        "longDescription": "Read-only access to holdings, dollar-cost-averaging plans, transactions, and plan statistics recorded in Stock Lab.",
+        "developerName": "Stock Lab",
+        "category": "Finance",
+        "capabilities": ["Read"],
+        "brandColor": "#1F6FEB"
+      }
+    }
+  }
+}
