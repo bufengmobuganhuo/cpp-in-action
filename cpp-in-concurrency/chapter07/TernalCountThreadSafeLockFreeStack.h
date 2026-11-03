@@ -3,6 +3,7 @@
 //
 
 #pragma once
+#include <atomic>
 #include <memory>
 
 template<typename T>
