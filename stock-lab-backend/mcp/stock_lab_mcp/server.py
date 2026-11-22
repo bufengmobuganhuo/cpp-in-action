@@ -265,13 +265,38 @@ mcp = FastMCP(
 
 @mcp.tool()
 async def get_positions() -> dict[str, Any]:
-    """Read the signed-in user's current holdings and portfolio valuation."""
+    """Return the signed-in user's current holdings and portfolio P/L.
+
+    Top-level fields: totalNetInvestmentAmount is net capital in open holdings
+    with a current quote; totalFloatingProfit is the sum of totalProfit for
+    returned open holdings;
+    cumulativeProfit includes open-position value and closed-position results;
+    positionDetails contains currently held symbols with available quotes. Monetary and
+    quantity values are decimal strings. In each detail, totalProfit is the
+    backend's P/L for the current holding, cumulativeProfit is that symbol's
+    cumulative P/L including closed shares, dilutedCost is per-share net cost,
+    positionQuantity is the open quantity, netInvestmentAmount is net capital,
+    commission is accumulated fees, ratio is a fraction of net portfolio
+    investment (multiply by 100 for percent), latestPrice is the latest quote,
+    refReturnRate and trueReturnRate are percentages, and createdAt/updatedAt
+    are local database timestamps. A holding with no current quote is omitted
+    from positionDetails and from quote-dependent totals.
+    """
     return await backend_get("/api/position-snapshot/list")
 
 
 @mcp.tool()
 async def get_transaction_plans(page_num: int = 1, page_size: int = 50) -> dict[str, Any]:
-    """Read the signed-in user's dollar-cost-averaging plans."""
+    """Read one page of the signed-in user's visible dollar-cost-averaging plans.
+
+    Returns pageNum, pageSize, total (matching plan count), and data (plans).
+    Each plan has id, symbol, amount (per-occurrence target, decimal string),
+    frequency (DAILY, WEEKLY, or MONTHLY), frequencyDesc (human-readable
+    schedule), optional weekDay/weekOrder for weekly or monthly schedules,
+    remindTime (HH:mm local time), startDate (YYYY-MM-DD), nextExecuteTime
+    (local timestamp), and enabled (boolean). page_num is 1-based; page_size
+    must be 1..100. Request later pages until pageNum * pageSize >= total.
+    """
     if page_num < 1 or page_size < 1 or page_size > 100:
         raise ValueError("page_num must be positive; page_size must be from 1 to 100")
     data = await backend_get(
@@ -288,7 +313,17 @@ async def get_transactions(
     page_size: int = 50,
     last_id: int = 9223372036854775807,
 ) -> dict[str, Any]:
-    """Read transactions in an inclusive YYYY-MM-DD range. Pass next_last_id to fetch an older page."""
+    """Read transactions in an inclusive date range, optionally for one plan.
+
+    Returns pageNum, pageSize, total (matching records older than last_id),
+    data (records), nextLastId, and hasMore. Each record has id, symbol,
+    filledDateTime (local timestamp), filledQty, filledPrice, filledAmount,
+    commission (decimal strings), action (BUY or SELL), planId, and remark.
+    Dates use YYYY-MM-DD and both endpoints are included. Results are newest
+    first. To fetch older records, pass nextLastId as last_id; last_id is an
+    exclusive cursor. Continue while hasMore is true. Monetary and quantity
+    values are decimal strings; remark is user-provided text.
+    """
     if page_size < 1 or page_size > 100:
         raise ValueError("page_size must be from 1 to 100")
     if not start_date or not end_date:
@@ -326,7 +361,15 @@ async def get_transactions(
 
 @mcp.tool()
 async def get_plan_statistics(plan_id: int) -> dict[str, Any]:
-    """Read aggregate investment statistics for one plan owned by the signed-in user."""
+    """Read aggregate statistics for one plan owned by the signed-in user.
+
+    Returns totalInvestTimes (non-deleted transaction count), totalInvestAmount
+    (sum of filled amounts), totalInvestQty (sum of filled quantities),
+    totalInvestCommission (sum of commissions), and nextTargetValue (plan
+    amount multiplied by transaction count plus one). Amount and quantity
+    values are decimal strings. Aggregates include every action recorded for
+    the plan, including SELL records.
+    """
     if plan_id <= 0:
         raise ValueError("plan_id must be positive")
     data = await backend_get("/api/transaction/record/statistic", {"planId": plan_id})

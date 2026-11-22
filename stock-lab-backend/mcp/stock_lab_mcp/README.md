@@ -1,22 +1,22 @@
-# Stock Lab remote MCP service
+# Stock Lab 远程 MCP 服务
 
-This service exposes read-only portfolio tools over Streamable HTTP and provides the OAuth authorization-code + PKCE flow used by the ChatGPT plugin. It uses the existing email verification and login endpoints; it does not create an anonymous account or accept a token supplied in a prompt.
+本服务通过 Streamable HTTP 提供只读投资组合工具，并为 ChatGPT 插件提供 OAuth 授权码 + PKCE 登录流程。服务使用 Stock Lab 现有的邮箱验证码和登录接口；不会创建匿名账户，也不会接受提示词中提供的令牌。
 
-## Runtime configuration
+## 运行配置
 
-Copy `.env.example` to `/etc/stock-lab-mcp/mcp.env` (or another private path referenced by systemd) and set:
+将 `.env.example` 复制到 `/etc/stock-lab-mcp/mcp.env`（或 systemd 服务引用的其他私有配置路径），并设置：
 
-- `STOCK_LAB_MCP_PUBLIC_URL`: public HTTPS origin, without `/mcp`.
-- `STOCK_LAB_BACKEND_URL`: HTTPS API origin for the C++ backend.
-- `STOCK_LAB_AI_JWT_SECRET`: same random secret configured on the C++ backend, at least 32 characters.
-- `STOCK_LAB_MCP_STATE_DB`: persistent local path for OAuth client registrations.
-- `STOCK_LAB_VERIFY_TLS=true` in production.
+- `STOCK_LAB_MCP_PUBLIC_URL`：MCP 服务的公开 HTTPS 源地址，不带 `/mcp`。
+- `STOCK_LAB_BACKEND_URL`：C++ 后端 API 的 HTTPS 源地址。
+- `STOCK_LAB_AI_JWT_SECRET`：与 C++ 后端配置相同的随机密钥，至少 32 个字符。
+- `STOCK_LAB_MCP_STATE_DB`：保存 OAuth 客户端注册信息的持久化本地路径。
+- 生产环境设置 `STOCK_LAB_VERIFY_TLS=true`。
 
-Configure the C++ backend with `JWT_SECRET`, `STOCK_LAB_AI_JWT_SECRET`, and `STOCK_LAB_MCP_AUDIENCE`. The audience value must exactly equal `STOCK_LAB_MCP_PUBLIC_URL`. Keep the JWT keys out of Git and out of the plugin ZIP.
+C++ 后端需要配置 `JWT_SECRET`、`STOCK_LAB_AI_JWT_SECRET` 和 `STOCK_LAB_MCP_AUDIENCE`。`STOCK_LAB_MCP_AUDIENCE` 必须与 `STOCK_LAB_MCP_PUBLIC_URL` 完全一致。不要将 JWT 密钥提交到 Git 或放入插件 ZIP。
 
-The authorization-code and pending-login state is held in process memory, so run one Uvicorn worker. OAuth client registrations persist in SQLite. Keep the service code and virtual environment outside the backend release directory, for example under `/opt/stock-lab-mcp/current` and `/opt/stock-lab-mcp/venv`. The service is stateless for portfolio data and does not cache backend responses.
+OAuth 授权码和待处理的登录状态保存在进程内存中，因此 Uvicorn 只能运行一个 worker。OAuth 客户端注册信息保存在 SQLite 中。MCP 源码和 Python 虚拟环境应放在后端发布目录之外，例如 `/opt/stock-lab-mcp/current` 和 `/opt/stock-lab-mcp/venv`。服务不保存投资组合数据，也不缓存后端响应。
 
-## Run locally
+## 本地运行
 
 ```sh
 python3 -m venv .venv
@@ -25,29 +25,78 @@ pip install -r requirements.txt
 uvicorn server:app --host 127.0.0.1 --port 8090
 ```
 
-The local HTTP endpoint is `http://127.0.0.1:8090/mcp`; ChatGPT needs a public HTTPS endpoint, normally provided by Nginx proxying to this process. Do not expose the service over plain HTTP on the public Internet.
+本地 HTTP 地址为 `http://127.0.0.1:8090/mcp`。ChatGPT 需要公开 HTTPS 地址，通常由 Nginx 反向代理到 MCP 服务。不要在公网直接暴露 HTTP 服务。
 
-## OAuth behavior
+## OAuth 行为
 
-The server publishes MCP protected-resource and OAuth authorization-server metadata, accepts dynamic client registration, enforces PKCE S256, validates the resource/audience, and redirects only to registered HTTPS ChatGPT connector URLs. The user enters their email and emailed verification code on the provider-hosted authorization page. The service then exchanges the login JWT for a 30-day `portfolio:read` JWT and returns that scoped token to ChatGPT. The login JWT is never returned to ChatGPT.
+服务会发布 MCP 受保护资源和 OAuth 授权服务器元数据，支持动态客户端注册，强制使用 PKCE S256，校验资源地址和受众，并且只重定向到已注册的 ChatGPT HTTPS Connector 地址。用户在 MCP 服务提供的授权页面输入邮箱及邮件验证码。随后服务使用登录 JWT 换取有效期 30 天、范围为 `portfolio:read` 的 JWT，并将此只读令牌返回给 ChatGPT。登录 JWT 不会返回给 ChatGPT。
 
-The backend rejects the scoped token on every method except GET and on every path except the five portfolio read routes. Rotating `STOCK_LAB_AI_JWT_SECRET` revokes all currently issued read-only tokens. Users can disconnect the plugin in ChatGPT; for immediate global revocation, rotate this key and restart both services.
+后端只允许此类令牌访问五个投资组合读取路由，且只允许使用 GET 方法。轮换 `STOCK_LAB_AI_JWT_SECRET` 会撤销所有已签发的只读令牌。用户可以在 ChatGPT 中断开插件；如需立即全局撤销令牌，轮换此密钥并重启后端和 MCP 服务。
 
-## Tools
+## 工具及返回字段
 
-- `get_positions`
-- `get_transaction_plans`
-- `get_transactions`
-- `get_plan_statistics`
+所有工具直接返回后端的 `data` 对象，不包含外层的 `code` / `msg` 包装。金额和数量以十进制字符串返回。
 
-Amounts remain strings. Transactions use an exclusive `lastId` cursor; the tool returns `nextLastId` and `hasMore` for pagination.
+### `get_positions`
 
-## Build the plugin ZIP
+返回 `totalNetInvestmentAmount`、`totalFloatingProfit`、`cumulativeProfit` 和 `positionDetails`。前两个汇总值只统计能获取最新报价的当前持仓；`cumulativeProfit` 包含当前持仓和已清仓快照的盈亏。每个 `positionDetails` 项表示一个当前持有的标的，包含 `id`、`symbol`、`description`、`dilutedCost`、`positionQuantity`、`netInvestmentAmount`、`commission`、`ratio`、`latestPrice`、`totalProfit`、`cumulativeProfit`、`refReturnRate`、`trueReturnRate`、`createdAt` 和 `updatedAt`。`ratio` 是比例值，回报率字段是百分比。`totalProfit` 是后端计算的当前持仓盈亏；明细中的 `cumulativeProfit` 包含该标的已清仓部分的盈亏。无法获取报价时，该持仓会从 `positionDetails` 和依赖报价的汇总值中省略。
 
-Once the service is deployed, from this directory run:
+### `get_transaction_plans`
+
+参数：`page_num`（从 1 开始，默认 1）和 `page_size`（1 到 100，默认 50）。返回 `pageNum`、`pageSize`、`total` 和 `data`。每个计划包含 `id`、`symbol`、可选的 `amount`、`frequency`（`DAILY`、`WEEKLY`、`MONTHLY`）、`frequencyDesc`、按需提供的 `weekDay` / `weekOrder`、`remindTime`（`HH:mm`）、`startDate`（`YYYY-MM-DD`）、`nextExecuteTime`（本地时间戳）和布尔值 `enabled`。`total` 是当前用户可见的计划总数。
+
+### `get_transactions`
+
+参数：包含首尾日期的 `start_date` 和 `end_date`（格式为 `YYYY-MM-DD`）、可选的 `plan_id`、`page_size`（1 到 100）以及 `last_id`。返回 `pageNum`、`pageSize`、`total`、`data`、`nextLastId` 和 `hasMore`。每条记录包含 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`action`（`BUY` / `SELL`）、`filledAmount`、`commission`、`planId` 和 `remark`。结果按时间从新到旧排列。`last_id` 是排他的游标；当 `hasMore` 为 `true` 时，将 `nextLastId` 用作下一次请求的 `last_id`。`total` 统计符合日期、计划和游标条件的记录。
+
+### `get_plan_statistics`
+
+参数：`plan_id`。返回 `totalInvestTimes`（未删除的交易记录数量）、`totalInvestAmount`（成交金额总和）、`totalInvestQty`（成交数量总和）、`totalInvestCommission`（佣金总和）和 `nextTargetValue`（计划单次金额 ×（记录数 + 1））。统计包含 `BUY` 和 `SELL` 记录。
+
+ChatGPT 使用的详细工具指引见随插件打包的 `skills/stock-lab-portfolio/SKILL.md`。
+
+## 更新服务器上的 MCP 服务
+
+MCP 服务应部署在后端发布目录之外。以下示例假设服务器路径为 `/opt/stock-lab-mcp/current`，systemd 服务名为 `stock-lab-mcp`，环境配置位于 `/etc/stock-lab-mcp/mcp.env`。部署时不要覆盖环境配置、虚拟环境或 OAuth SQLite 状态库。
+
+先在本地仓库根目录同步 MCP 源码：
 
 ```sh
-python3 package_plugin.py --mcp-url https://mcp.example.com/mcp --output ./stock-lab-portfolio.zip
+rsync -avz --delete \
+  --exclude='.env' \
+  --exclude='stock-lab-mcp-state.sqlite3' \
+  -e 'ssh -i your-key.pem' \
+  mcp/stock_lab_mcp/ \
+  ec2-user@your-server:/opt/stock-lab-mcp/current/
 ```
 
-Upload the generated ZIP in the ChatGPT plugin interface. The ZIP contains only the manifest, MCP endpoint configuration, and skill instructions; it contains no backend code or secrets.
+然后登录服务器，安装依赖并重启服务：
+
+```sh
+ssh -i your-key.pem ec2-user@your-server
+source /opt/stock-lab-mcp/venv/bin/activate
+pip install -r /opt/stock-lab-mcp/current/requirements.txt
+sudo systemctl restart stock-lab-mcp
+sudo systemctl status stock-lab-mcp --no-pager
+sudo journalctl -u stock-lab-mcp -n 100 --no-pager
+```
+
+确认 Nginx 已将 MCP HTTPS 路由代理到 `127.0.0.1:8090` 后，再检查 HTTPS 服务健康状态：
+
+```sh
+curl -fsS https://your-domain.example/healthz
+```
+
+`server.py` 中的工具描述会在 MCP 服务重启后更新。Skill 说明单独打包在插件 ZIP 中，更新 Skill 后还要重新生成并在 ChatGPT 中上传 ZIP。
+
+## 生成并上传插件 ZIP
+
+在仓库根目录执行：
+
+```sh
+python3 plugins/stock-lab/package_plugin.py \
+  --mcp-url https://your-domain.example/mcp \
+  --output /tmp/stock-lab-portfolio.zip
+```
+
+将生成的 ZIP 上传到 ChatGPT 插件界面。ZIP 只包含 manifest、MCP endpoint 配置和 Skill 指引，不包含后端代码或密钥。重新上传后，在 ChatGPT 中重新连接或刷新插件工具，使新 Skill 和工具描述生效。

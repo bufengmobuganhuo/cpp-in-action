@@ -618,9 +618,9 @@ curl -i http://your-domain.com/api/auth/verifyCode \
 
 ### 4. ChatGPT Stock Lab MCP
 
-The optional MCP service listens on `127.0.0.1:8090` and should be exposed only through HTTPS. For this deployment, use the existing host `mengyv.com`: MCP is `https://mengyv.com/mcp`, while the OAuth issuer and resource audience are `https://mengyv.com`. Proxy `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/authorize`, `/token`, `/register`, `/healthz`, and `/mcp` to `http://127.0.0.1:8090`. Add the locations from `mcp/stock_lab_mcp/deploy/nginx-mengyv-locations.example.conf` inside the existing HTTPS server block, before the SPA fallback. Configure `STOCK_LAB_MCP_PUBLIC_URL` and `STOCK_LAB_MCP_AUDIENCE` as `https://mengyv.com`, and set `STOCK_LAB_BACKEND_URL=https://mengyv.com`.
+可选的 MCP 服务监听 `127.0.0.1:8090`，只能通过 HTTPS 对外提供访问。本部署使用现有域名 `mengyv.com`：MCP 地址为 `https://mengyv.com/mcp`，OAuth issuer 和 resource audience 均为 `https://mengyv.com`。将 `/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server`、`/authorize`、`/token`、`/register`、`/healthz` 和 `/mcp` 代理到 `http://127.0.0.1:8090`。将 `mcp/stock_lab_mcp/deploy/nginx-mengyv-locations.example.conf` 中的 location 配置放进现有 HTTPS server 配置块，并置于 SPA fallback 之前。设置 `STOCK_LAB_MCP_PUBLIC_URL` 和 `STOCK_LAB_MCP_AUDIENCE` 为 `https://mengyv.com`，并设置 `STOCK_LAB_BACKEND_URL=https://mengyv.com`。
 
-Keep the MCP deployment outside the backend release directory so replacing `/opt/stock-lab/backend/current` cannot remove it:
+将 MCP 部署在后端发布目录之外，避免替换 `/opt/stock-lab/backend/current` 时删除 MCP 文件：
 
 ```text
 /opt/stock-lab-mcp/current/    MCP Python source
@@ -629,13 +629,13 @@ Keep the MCP deployment outside the backend release directory so replacing `/opt
 /var/lib/stock-lab-mcp/        OAuth client state
 ```
 
-Copy the contents of `mcp/stock_lab_mcp/` into `/opt/stock-lab-mcp/current/`. Install dependencies from `/opt/stock-lab-mcp/current/requirements.txt`, create `/var/lib/stock-lab-mcp` owned by the service user, and store `/etc/stock-lab-mcp/mcp.env` with mode `600`. Adapt `mcp/stock_lab_mcp/deploy/stock-lab-mcp.service.example`, run one Uvicorn worker, and do not expose port `8090` publicly. The service uses in-memory short-lived OAuth state, so multiple workers or replicas are not supported. Replacing the backend release will not remove the MCP process or its code, although MCP queries still depend on the backend API being available. After the HTTPS endpoint is live, build the plugin package with:
+将 `mcp/stock_lab_mcp/` 中的文件复制到 `/opt/stock-lab-mcp/current/`。从 `/opt/stock-lab-mcp/current/requirements.txt` 安装依赖，创建由服务用户拥有的 `/var/lib/stock-lab-mcp`，并将 MCP 环境配置保存到权限为 `600` 的 `/etc/stock-lab-mcp/mcp.env`。根据 `mcp/stock_lab_mcp/deploy/stock-lab-mcp.service.example` 配置 systemd 服务，只运行一个 Uvicorn worker，且不要将端口 `8090` 暴露到公网。服务将短期 OAuth 状态保存在进程内存，因此不支持多 worker 或多副本。替换后端发布目录不会删除 MCP 服务文件，但 MCP 查询仍依赖后端 API 可用。HTTPS 地址启用后，使用以下命令生成插件包：
 
 ```bash
 python3 plugins/stock-lab/package_plugin.py --mcp-url https://mengyv.com/mcp --output /tmp/stock-lab-portfolio.zip
 ```
 
-Upload that ZIP in ChatGPT, connect using OAuth, request an email verification code, and authorize read-only access. The resulting token is limited to `GET` requests for portfolio reads. The MCP tool set contains no transaction or plan mutation operations.
+在 ChatGPT 中上传该 ZIP，通过 OAuth 连接，申请邮箱验证码并授权只读访问。生成的令牌只允许通过 `GET` 请求读取投资组合数据。MCP 工具不提供交易或计划的修改操作。
 
 这里先验证 Nginx 到后端的代理链路。需要验证数据库和邮件时，参照“七、手动启动验证”使用已加入白名单的邮箱。
 
