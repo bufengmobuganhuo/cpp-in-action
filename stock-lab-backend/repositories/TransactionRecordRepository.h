@@ -20,7 +20,8 @@ namespace repository
                                       std::function<void(std::vector<Record>, size_t)> on_success,
                                       std::function<void(const drogon::orm::DrogonDbException&)> on_error);
         static void select_by_page(const std::string& filled_since, const std::string& filled_to, int64_t user_id,
-                                   std::optional<int64_t> plan_id, int64_t last_id, int page_size,
+                                   std::optional<int64_t> plan_id, const std::string& symbol,
+                                   int64_t last_id, int page_size,
                                    std::function<void(std::vector<Record>, size_t)> on_success,
                                    std::function<void(const drogon::orm::DrogonDbException&)> on_error);
         static void delete_by_symbol(const std::string& symbol, int64_t user_id,
