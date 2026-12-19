@@ -312,8 +312,12 @@ async def get_transactions(
     plan_id: int | None = None,
     page_size: int = 50,
     last_id: int = 9223372036854775807,
+    symbol: str | None = None,
 ) -> dict[str, Any]:
-    """Read transactions in an inclusive date range, optionally for one plan.
+    """Read transactions in an inclusive date range, optionally for one symbol or plan.
+
+    symbol is an exact ticker match, case-insensitive. Do not combine a
+    nonblank symbol with plan_id. Use the same filters on each cursor page.
 
     Returns pageNum, pageSize, total (matching records older than last_id),
     data (records), nextLastId, and hasMore. Each record has id, symbol,
@@ -335,6 +339,9 @@ async def get_transactions(
         raise ValueError("dates must use YYYY-MM-DD format") from exc
     if end_value < start_value:
         raise ValueError("end_date must not be earlier than start_date")
+    ticker = symbol.strip().upper() if symbol is not None else ""
+    if ticker and plan_id is not None:
+        raise ValueError("symbol and plan_id cannot be used together")
     path = "/api/transaction/record/list-by-plan" if plan_id is not None else "/api/transaction/record/list"
     params: dict[str, Any] = {
         "startDate": start_date,
@@ -344,6 +351,8 @@ async def get_transactions(
     }
     if plan_id is not None:
         params["planId"] = plan_id
+    if ticker:
+        params["symbol"] = ticker
     data = await backend_get(path, params)
     if not isinstance(data, dict):
         return {"data": data}

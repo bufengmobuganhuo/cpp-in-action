@@ -47,7 +47,9 @@ uvicorn server:app --host 127.0.0.1 --port 8090
 
 ### `get_transactions`
 
-参数：包含首尾日期的 `start_date` 和 `end_date`（格式为 `YYYY-MM-DD`）、可选的 `plan_id`、`page_size`（1 到 100）以及 `last_id`。返回 `pageNum`、`pageSize`、`total`、`data`、`nextLastId` 和 `hasMore`。每条记录包含 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`action`（`BUY` / `SELL`）、`filledAmount`、`commission`、`planId` 和 `remark`。结果按时间从新到旧排列。`last_id` 是排他的游标；当 `hasMore` 为 `true` 时，将 `nextLastId` 用作下一次请求的 `last_id`。`total` 统计符合日期、计划和游标条件的记录。
+参数：包含首尾日期的 `start_date` 和 `end_date`（格式为 `YYYY-MM-DD`）、可选的 `plan_id`、`symbol`、`page_size`（1 到 100）以及 `last_id`。返回 `pageNum`、`pageSize`、`total`、`data`、`nextLastId` 和 `hasMore`。每条记录包含 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`action`（`BUY` / `SELL`）、`filledAmount`、`commission`、`planId` 和 `remark`。结果按时间从新到旧排列。`last_id` 是排他的游标；当 `hasMore` 为 `true` 时，将 `nextLastId` 用作下一次请求的 `last_id`。`total` 统计符合日期、计划或标的，以及游标条件的记录。
+
+`symbol` 按完整标的代码匹配（不区分大小写，例如 `goog` 匹配 `GOOG`）；空值视为未筛选。不能同时传入非空的 `symbol` 和 `plan_id`。翻页时保持日期和筛选条件不变。
 
 ### `get_plan_statistics`
 
