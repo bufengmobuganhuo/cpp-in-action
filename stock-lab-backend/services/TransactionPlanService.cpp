@@ -154,22 +154,22 @@ namespace
         drogon_model::stock_lab::TransactionPlan plan;
         plan.setId(id);
         plan.setUserId(user_id);
-        plan.setSymbol(transaction_plan_dto.symbol_);
-        plan.setAmount(transaction_plan_dto.amount_);
-        plan.setFrequency(transaction_plan_dto.frequency_);
-        if (transaction_plan_dto.week_order_.has_value())
+        plan.setSymbol(transaction_plan_dto.symbol);
+        plan.setAmount(transaction_plan_dto.amount);
+        plan.setFrequency(transaction_plan_dto.frequency);
+        if (transaction_plan_dto.week_order.has_value())
         {
-            plan.setWeekOrder(static_cast<int32_t>(transaction_plan_dto.week_order_.value()));
+            plan.setWeekOrder(static_cast<int32_t>(transaction_plan_dto.week_order.value()));
         }
-        if (transaction_plan_dto.week_day_.has_value())
+        if (transaction_plan_dto.week_day.has_value())
         {
-            plan.setWeekDay(static_cast<int32_t>(transaction_plan_dto.week_day_.value()));
+            plan.setWeekDay(static_cast<int32_t>(transaction_plan_dto.week_day.value()));
         }
-        plan.setFrequencyDesc(invest_frequency.frequency_desc_);
+        plan.setFrequencyDesc(invest_frequency.frequency_desc);
 
-        if (!transaction_plan_dto.start_date_.empty())
+        if (!transaction_plan_dto.start_date.empty())
         {
-            auto start_date = parse_date(transaction_plan_dto.start_date_);
+            auto start_date = parse_date(transaction_plan_dto.start_date);
             if (!start_date.has_value())
             {
                 return std::nullopt;
@@ -177,9 +177,9 @@ namespace
             plan.setStartDate(start_date.value());
         }
 
-        plan.setRemindTime(transaction_plan_dto.remind_time_);
-        plan.setCron(invest_frequency.cron_);
-        plan.setStatus(std::string(enums::name(transaction_plan_dto.enabled_ ? enums::ENABLED : enums::DISABLED)));
+        plan.setRemindTime(transaction_plan_dto.remind_time);
+        plan.setCron(invest_frequency.cron);
+        plan.setStatus(std::string(enums::name(transaction_plan_dto.enabled ? enums::ENABLED : enums::DISABLED)));
 
         const auto now = trantor::Date::now();
         plan.setCreatedAt(now);
@@ -204,7 +204,7 @@ void service::TransactionPlanService::add_transaction_plan(const dto::Transactio
                             {
                                 check(
                                     transaction_plan_dto,
-                                    invest_frequency.cron_,
+                                    invest_frequency.cron,
                                     user_id,
                                     [this, transaction_plan_dto, user_id, invest_frequency, callback_ptr]()
                                     {
@@ -270,12 +270,12 @@ void service::TransactionPlanService::get_transaction_plans(const int64_t user_i
         [resp_callback_ptr, page_num, page_size](std::vector<drogon_model::stock_lab::TransactionPlan> rows, size_t cnt)
         {
             dto::PageResult<vo::TransactionPlanVo> page_result;
-            page_result.page_num_ = page_num;
-            page_result.page_size_ = page_size;
-            page_result.total_ = static_cast<int64_t>(cnt);
+            page_result.page_num = page_num;
+            page_result.page_size = page_size;
+            page_result.total = static_cast<int64_t>(cnt);
             for (const auto& row : rows)
             {
-                page_result.data_.push_back(vo::TransactionPlanVo::from_model(row));
+                page_result.data.push_back(vo::TransactionPlanVo::from_model(row));
             }
             (*resp_callback_ptr)(dto::JsonResult::ok(page_result.to_json()));
         },
@@ -322,7 +322,7 @@ void service::TransactionPlanService::check(const dto::TransactionPlanDto& trans
         (*on_error_ptr)(dto::JsonResult::fail(dto::ResultCode::ParamError));
         return;
     }
-    std::optional<dto::Contract> contract = contract_service_.get_by_symbol(transaction_plan_dto.symbol_);
+    std::optional<dto::Contract> contract = contract_service_.get_by_symbol(transaction_plan_dto.symbol);
     if (!contract.has_value())
     {
         (*on_error_ptr)(dto::JsonResult::fail(dto::ResultCode::ParamError));
@@ -352,7 +352,7 @@ void service::TransactionPlanService::resolve_invest_requency(
     std::function<void(drogon::HttpResponsePtr)> on_error)
 {
     const std::optional<enums::TransactionPlanFrequency> frequency =
-        enums::parse_frequency(transaction_plan_dto.frequency_);
+        enums::parse_frequency(transaction_plan_dto.frequency);
     if (!frequency.has_value())
     {
         on_error(dto::JsonResult::fail(dto::ResultCode::ParamError));
@@ -361,7 +361,7 @@ void service::TransactionPlanService::resolve_invest_requency(
 
     int hour = 0;
     int minute = 0;
-    if (!parse_remind_time(transaction_plan_dto.remind_time_, hour, minute))
+    if (!parse_remind_time(transaction_plan_dto.remind_time, hour, minute))
     {
         on_error(dto::JsonResult::fail(dto::ResultCode::ParamError));
         return;
@@ -371,43 +371,43 @@ void service::TransactionPlanService::resolve_invest_requency(
     switch (frequency.value())
     {
     case enums::DAILY:
-        invest_frequency.cron_ = build_cron(minute, hour, "* * ?");
-        invest_frequency.frequency_desc_ = "每天";
+        invest_frequency.cron = build_cron(minute, hour, "* * ?");
+        invest_frequency.frequency_desc = "每天";
         on_success(invest_frequency);
         return;
     case enums::WEEKLY:
         {
-            const std::optional<DayOfWeekInfo> day_of_week = parse_day_of_week(transaction_plan_dto.week_day_);
+            const std::optional<DayOfWeekInfo> day_of_week = parse_day_of_week(transaction_plan_dto.week_day);
             if (!day_of_week.has_value())
             {
                 on_error(dto::JsonResult::fail(dto::ResultCode::ParamError));
                 return;
             }
 
-            invest_frequency.cron_ = build_cron(minute, hour, std::string("? * ") + day_of_week->quartz_name);
-            invest_frequency.frequency_desc_ = std::string("每") + day_of_week->desc;
+            invest_frequency.cron = build_cron(minute, hour, std::string("? * ") + day_of_week->quartz_name);
+            invest_frequency.frequency_desc = std::string("每") + day_of_week->desc;
             on_success(invest_frequency);
             return;
         }
     case enums::MONTHLY:
         {
-            const std::optional<DayOfWeekInfo> day_of_week = parse_day_of_week(transaction_plan_dto.week_day_);
+            const std::optional<DayOfWeekInfo> day_of_week = parse_day_of_week(transaction_plan_dto.week_day);
             if (!day_of_week.has_value() ||
-                !transaction_plan_dto.week_order_.has_value() ||
-                transaction_plan_dto.week_order_.value() < 1 ||
-                transaction_plan_dto.week_order_.value() > 5)
+                !transaction_plan_dto.week_order.has_value() ||
+                transaction_plan_dto.week_order.value() < 1 ||
+                transaction_plan_dto.week_order.value() > 5)
             {
                 on_error(dto::JsonResult::fail(dto::ResultCode::ParamError));
                 return;
             }
 
             std::ostringstream day_part;
-            day_part << "? * " << day_of_week->quartz_value << "#" << transaction_plan_dto.week_order_.value();
-            invest_frequency.cron_ = build_cron(minute, hour, day_part.str());
+            day_part << "? * " << day_of_week->quartz_value << "#" << transaction_plan_dto.week_order.value();
+            invest_frequency.cron = build_cron(minute, hour, day_part.str());
 
             std::ostringstream frequency_desc;
-            frequency_desc << "每月第" << transaction_plan_dto.week_order_.value() << "个" << day_of_week->desc;
-            invest_frequency.frequency_desc_ = frequency_desc.str();
+            frequency_desc << "每月第" << transaction_plan_dto.week_order.value() << "个" << day_of_week->desc;
+            invest_frequency.frequency_desc = frequency_desc.str();
             on_success(invest_frequency);
             return;
         }

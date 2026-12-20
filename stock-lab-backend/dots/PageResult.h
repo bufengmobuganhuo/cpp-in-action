@@ -12,24 +12,24 @@ namespace dto
     template<typename T>
     struct PageResult
     {
-        int page_num_;
-        int page_size_;
-        int64_t total_;
-        std::vector<T> data_;
+        int page_num;
+        int page_size;
+        int64_t total;
+        std::vector<T> data;
 
         [[nodiscard]] Json::Value to_json() const
         {
             Json::Value root;
-            root["pageNum"] = page_num_;
-            root["pageSize"] = page_size_;
-            root["total"] = Json::Int64(total_);
+            root["pageNum"] = page_num;
+            root["pageSize"] = page_size;
+            root["total"] = Json::Int64(total);
 
-            Json::Value data(Json::arrayValue);
-            for (const auto& item : data_)
+            Json::Value items(Json::arrayValue);
+            for (const auto& item : data)
             {
-                data.append(item.to_json());
+                items.append(item.to_json());
             }
-            root["data"] = data;
+            root["data"] = items;
             return root;
         }
     };

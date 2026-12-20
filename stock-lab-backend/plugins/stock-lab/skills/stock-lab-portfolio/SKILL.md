@@ -45,12 +45,18 @@ description: 使用 Stock Lab 工具查询持仓、定投计划和交易记录�
 
 ### `get_transactions`
 
+查询区间统计时，读取 `summary`。它覆盖所选日期内符合标的或计划条件的全部交易，不受分页游标影响。只需要汇总时，传 `page_size=1` 查询一次即可。切勿跨页累加各页的 `summary`。如果旧版接口缺少汇总，需取全明细才能计算区间统计。
+
+- `transactionCount` 是整个区间的交易笔数。分页字段 `total` 只统计当前游标之后可取的记录。
+- `totalBuyAmount`、`totalSellAmount` 分别是买入和卖出金额，`commission` 是佣金合计。`netInvestmentAmount` 等于买入金额减卖出金额再加佣金。
+- `totalBuyQty`、`totalSellQty` 分别是买入和卖出数量，`netQty` 是两者之差。区间净买入数量与当前持仓量含义不同。
+
 返回字段：
 
 - `pageNum`、`pageSize`：页码和每页数量；`total`：符合筛选条件且 ID 小于当前游标的记录数；`data`：当前页记录。
 - `nextLastId`：下一页游标；`hasMore`：是否还有更早的记录。
 - 每条记录包括 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`filledAmount`、`commission`、`action`（`BUY` / `SELL`）、`planId` 和用户填写的 `remark`。
-- `start_date` 和 `end_date` 格式为 `YYYY-MM-DD`，日期范围两端都包含在内。结果按时间从新到旧排列。`last_id` 是排他的游标；当 `hasMore` 为 `true` 且需要完整结果时，将 `nextLastId` 作为下一次请求的 `last_id`。
+- `start_date` 和 `end_date` 格式为 `YYYY-MM-DD`，日期范围两端都包含在内。结果按记录 ID 降序排列。`last_id` 是排他的游标。当 `hasMore` 为 `true` 且需要完整明细时，将 `nextLastId` 作为下一次请求的 `last_id`。
 
 ### `get_plan_statistics`
 

@@ -15,6 +15,7 @@
 #include "utils/Math.h"
 #include "utils/Snowflake.h"
 #include "utils/TimeUtil.h"
+#include "vo/TransactionRecordSummaryVo.h"
 #include "vo/TransactionRecordVo.h"
 #include "vo/TransactionStatisticsVo.h"
 
@@ -28,15 +29,15 @@ void service::TransactionRecordService::add_transaction_record(const dto::Transa
           {
               if (success)
               {
-                  std::optional<trantor::Date> filled_datetime = util::parse_datetime(record_ptr->filled_datetime_);
+                  std::optional<trantor::Date> filled_datetime = util::parse_datetime(record_ptr->filled_datetime);
                   if (!filled_datetime.has_value())
                   {
                       (*callback_ptr)(dto::JsonResult::fail(dto::ResultCode::ParamError));
                       return;
                   }
 
-                  util::Decimal filled_qty_decimal((*record_ptr).filled_qty_);
-                  util::Decimal filled_price_decimal((*record_ptr).filled_price_);
+                  util::Decimal filled_qty_decimal((*record_ptr).filled_qty);
+                  util::Decimal filled_price_decimal((*record_ptr).filled_price);
                   util::Decimal filled_amount = filled_price_decimal * filled_qty_decimal;
                   const int64_t id = util::Snowflake::instance().next_id();
 
@@ -86,7 +87,7 @@ void service::TransactionRecordService::add_transaction_record(const dto::Transa
                                       drogon::orm::Criteria(
                                           drogon_model::stock_lab::PositionSnapshot::Cols::_symbol,
                                           drogon::orm::CompareOperator::EQ,
-                                          record_ptr->symbol_
+                                          record_ptr->symbol
                                       ),
                                       [this, transaction, callback_ptr, record_ptr, user_id](
                                       std::vector<drogon_model::stock_lab::PositionSnapshot> snapshots) mutable
@@ -97,7 +98,7 @@ void service::TransactionRecordService::add_transaction_record(const dto::Transa
                                               current_snapshot = snapshots.front();
                                           }
 
-                                          const auto action = enums::parse_order_action(record_ptr->action_);
+                                          const auto action = enums::parse_order_action(record_ptr->action);
                                           if (!action.has_value())
                                           {
                                               transaction->rollback();
@@ -112,7 +113,7 @@ void service::TransactionRecordService::add_transaction_record(const dto::Transa
                                               if (!current_snapshot.has_value())
                                               {
                                                   LOG_ERROR << "There is no position to sell, symbol="
-                                                      << record_ptr->symbol_ << ", user_id=" << user_id;
+                                                      << record_ptr->symbol << ", user_id=" << user_id;
                                                   transaction->rollback();
                                                   (*callback_ptr)(dto::JsonResult::fail(dto::ResultCode::ParamError));
                                                   return;
@@ -212,9 +213,9 @@ void service::TransactionRecordService::add_transaction_record(const dto::Transa
                   LOG_ERROR << "check failed, msg=" << msg.value_or("");
                   dto::ResultCodeInfo result_code_info;
                   dto::ResultCodeInfo default_result_info = dto::result_code_info(dto::ResultCode::ParamError);
-                  result_code_info.code_ = default_result_info.code_;
-                  result_code_info.msg_ = msg.has_value() ? std::string_view(*msg) : default_result_info.msg_;
-                  result_code_info.result_code_ = default_result_info.result_code_;
+                  result_code_info.code = default_result_info.code;
+                  result_code_info.msg = msg.has_value() ? std::string_view(*msg) : default_result_info.msg;
+                  result_code_info.result_code = default_result_info.result_code;
                   (*callback_ptr)(dto::JsonResult::fail(result_code_info));
               }
           });
@@ -254,20 +255,40 @@ void service::TransactionRecordService::get_transaction_records(const std::strin
         normalized_symbol,
         last_id,
         page_size,
-        [page_size, callback_ptr](std::vector<drogon_model::stock_lab::TransactionRecord> rows, size_t cnt)
+        [page_size, callback_ptr](std::vector<drogon_model::stock_lab::TransactionRecord> rows,
+                                  size_t remaining_count,
+                                  repository::TransactionRecordRepository::PeriodSummary period_summary)
         {
             dto::PageResult<vo::TransactionRecordVo> page_result;
-            page_result.page_num_ = 1;
-            page_result.page_size_ = page_size;
-            page_result.total_ = cnt;
-            page_result.data_.reserve(rows.size());
+            page_result.page_num = 1;
+            page_result.page_size = page_size;
+            page_result.total = remaining_count;
+            page_result.data.reserve(rows.size());
 
             for (const auto& record : rows)
             {
-                page_result.data_.push_back(vo::TransactionRecordVo::from_model(record));
+                page_result.data.push_back(vo::TransactionRecordVo::from_model(record));
             }
-
-            (*callback_ptr)(dto::JsonResult::ok(page_result.to_json()));
+            util::Decimal total_buy_amount(period_summary.total_buy_amount);
+            util::Decimal total_buy_qty(period_summary.total_buy_qty);
+            util::Decimal total_sell_amount(period_summary.total_sell_amount);
+            util::Decimal total_sell_qty(period_summary.total_sell_qty);
+            util::Decimal commission(period_summary.commission);
+            util::Decimal net_qty = total_buy_qty - total_sell_qty;
+            util::Decimal net_investment_amount = total_buy_amount - total_sell_amount + commission;
+            vo::TransactionRecordSummaryVo summary{
+                period_summary.transaction_count,
+                util::format_decimal(total_buy_amount),
+                util::format_decimal(total_buy_qty),
+                util::format_decimal(total_sell_amount),
+                util::format_decimal(total_sell_qty),
+                util::format_decimal(net_qty),
+                util::format_decimal(net_investment_amount),
+                util::format_decimal(commission)
+            };
+            Json::Value result = page_result.to_json();
+            result["summary"] = summary.to_json();
+            (*callback_ptr)(dto::JsonResult::ok(result));
         },
         [callback_ptr, user_id, filled_datetime_since, filled_datetime_to, plan_id, last_id](
         const drogon::orm::DrogonDbException& e)
@@ -321,13 +342,13 @@ void service::TransactionRecordService::get_invest_statistics_vo(
                     util::Decimal plan_amount(plan.getValueOfAmount());
                     util::Decimal next_target_value(plan_amount * (total_invest_times + 1));
                     vo::TransactionStatisticsVo transaction_statistics_vo;
-                    transaction_statistics_vo.total_invest_times_ = std::to_string(total_invest_times);
-                    transaction_statistics_vo.total_invest_amount_ = util::format_decimal(
+                    transaction_statistics_vo.total_invest_times = std::to_string(total_invest_times);
+                    transaction_statistics_vo.total_invest_amount = util::format_decimal(
                         util::Decimal(total_invest_amount));
-                    transaction_statistics_vo.total_invest_qty_ = util::format_decimal(util::Decimal(total_invest_qty));
-                    transaction_statistics_vo.total_invest_commission_ = util::format_decimal(
+                    transaction_statistics_vo.total_invest_qty = util::format_decimal(util::Decimal(total_invest_qty));
+                    transaction_statistics_vo.total_invest_commission = util::format_decimal(
                         util::Decimal(total_invest_commission));
-                    transaction_statistics_vo.next_target_value_ = util::format_decimal(next_target_value);
+                    transaction_statistics_vo.next_target_value = util::format_decimal(next_target_value);
                     (*on_success_ptr)(transaction_statistics_vo);
                 },
                 [on_error_ptr, plan_id, user_id](const drogon::orm::DrogonDbException& e)
@@ -355,7 +376,7 @@ void service::TransactionRecordService::check(int64_t user_id, const dto::Transa
         check_result(false, msg);
         return;
     }
-    if (!record_dto.plan_id_.has_value())
+    if (!record_dto.plan_id.has_value())
     {
         check_result(true, std::nullopt);
         return;
@@ -364,7 +385,7 @@ void service::TransactionRecordService::check(int64_t user_id, const dto::Transa
         std::make_shared<std::function<void(bool, std::optional<std::string>)>>(std::move(check_result));
     repository::TransactionPlanRepository::select_by_plan_id(
         user_id,
-        record_dto.plan_id_.value(),
+        record_dto.plan_id.value(),
         [check_result_ptr](drogon_model::stock_lab::TransactionPlan plan)
         {
             (*check_result_ptr)(true, std::nullopt);
@@ -372,7 +393,7 @@ void service::TransactionRecordService::check(int64_t user_id, const dto::Transa
         [check_result_ptr, user_id, record_dto](const drogon::orm::DrogonDbException& e)
         {
             LOG_ERROR << "check failed, user_id=" << user_id
-                << ", plan_id=" << record_dto.plan_id_.value()
+                << ", plan_id=" << record_dto.plan_id.value()
                 << ", e=" << e.base().what();
             (*check_result_ptr)(false, "执行计划不存在");
         }
@@ -385,16 +406,16 @@ bool service::TransactionRecordService::update_position_snapshot_for_sell(
     int64_t user_id)
 {
     util::Decimal position_qty(snapshot.getValueOfPositionQuantity());
-    util::Decimal filled_qty(record_dto.filled_qty_);
+    util::Decimal filled_qty(record_dto.filled_qty);
     if (position_qty < filled_qty)
     {
-        LOG_ERROR << "transaction qty > position qty, symbol=" << record_dto.symbol_
+        LOG_ERROR << "transaction qty > position qty, symbol=" << record_dto.symbol
             << ", user_id=" << user_id;
         return false;
     }
 
-    util::Decimal filled_price(record_dto.filled_price_);
-    util::Decimal commission(record_dto.commission_);
+    util::Decimal filled_price(record_dto.filled_price);
+    util::Decimal commission(record_dto.commission);
     util::Decimal filled_amount = filled_price * filled_qty;
     util::Decimal total_sell_amount(snapshot.getValueOfTotalSellAmount());
     util::Decimal total_commission(snapshot.getValueOfCommission());
@@ -414,10 +435,10 @@ service::TransactionRecordService::build_or_update_position_snapshot_for_buy(
     const dto::TransactionRecordDto& record_dto,
     int64_t user_id)
 {
-    std::optional<dto::Contract> contract = contract_service_.get_by_symbol(record_dto.symbol_);
+    std::optional<dto::Contract> contract = contract_service_.get_by_symbol(record_dto.symbol);
     if (!contract.has_value())
     {
-        LOG_ERROR << "Contract not found, symbol=" << record_dto.symbol_
+        LOG_ERROR << "Contract not found, symbol=" << record_dto.symbol
             << ", user_id=" << user_id;
         return std::nullopt;
     }
@@ -432,7 +453,7 @@ service::TransactionRecordService::build_or_update_position_snapshot_for_buy(
         const trantor::Date now = trantor::Date::now();
         updated_snapshot.setId(util::Snowflake::instance().next_id());
         updated_snapshot.setUserId(user_id);
-        updated_snapshot.setSymbol(record_dto.symbol_);
+        updated_snapshot.setSymbol(record_dto.symbol);
         updated_snapshot.setDescription(contract->description);
         updated_snapshot.setPositionQuantity("0.00000");
         updated_snapshot.setTotalBuyAmount("0.00000");
@@ -442,9 +463,9 @@ service::TransactionRecordService::build_or_update_position_snapshot_for_buy(
         updated_snapshot.setUpdatedAt(now);
     }
 
-    util::Decimal filled_price(record_dto.filled_price_);
-    util::Decimal filled_qty(record_dto.filled_qty_);
-    util::Decimal commission(record_dto.commission_);
+    util::Decimal filled_price(record_dto.filled_price);
+    util::Decimal filled_qty(record_dto.filled_qty);
+    util::Decimal commission(record_dto.commission);
     util::Decimal filled_amount = filled_price * filled_qty;
     util::Decimal total_buy_amount(updated_snapshot.getValueOfTotalBuyAmount());
     util::Decimal position_qty(updated_snapshot.getValueOfPositionQuantity());

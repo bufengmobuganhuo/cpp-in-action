@@ -333,12 +333,19 @@ async def get_transactions(
     symbol is an exact ticker match, case-insensitive. Do not combine a
     nonblank symbol with plan_id. Use the same filters on each cursor page.
 
-    Returns pageNum, pageSize, total (matching records older than last_id),
+    Use summary for totals across the entire filtered range, including records
+    outside this page. For totals alone, request page_size=1 once. Never sum
+    summaries across pages. summary contains transactionCount (integer),
+    totalBuyAmount, totalSellAmount, totalBuyQty, totalSellQty, commission,
+    netQty (bought minus sold), and netInvestmentAmount (buy amount minus
+    sell amount plus commission). Older servers may omit summary.
+
+    Also returns pageNum, pageSize, total (matching IDs below last_id),
     data (records), nextLastId, and hasMore. Each record has id, symbol,
     filledDateTime (local timestamp), filledQty, filledPrice, filledAmount,
     commission (decimal strings), action (BUY or SELL), planId, and remark.
-    Dates use YYYY-MM-DD and both endpoints are included. Results are newest
-    first. To fetch older records, pass nextLastId as last_id; last_id is an
+    Dates use YYYY-MM-DD and both endpoints are included. Results are sorted
+    by descending ID. To fetch more, pass nextLastId as last_id. It is an
     exclusive cursor. Continue while hasMore is true. Monetary and quantity
     values are decimal strings; remark is user-provided text.
     """
@@ -377,9 +384,12 @@ async def get_transactions(
             ids.append(int(row["id"]))
         except (KeyError, TypeError, ValueError):
             pass
-    data["nextLastId"] = min(ids) if ids else None
-    data["hasMore"] = int(data.get("total", 0)) > len(rows)
-    return data
+    # Preserve the backend's exact decimal strings and full-range summary.
+    return {
+        **data,
+        "nextLastId": min(ids) if ids else None,
+        "hasMore": bool(ids) and int(data.get("total", 0)) > len(rows),
+    }
 
 
 @mcp.tool()

@@ -9,14 +9,14 @@ namespace dto
 {
     struct LoginRespDto
     {
-        std::string token_;
-        int64_t expire_at_{0};
+        std::string token;
+        int64_t expire_at{0};
 
         Json::Value to_json() const
         {
             Json::Value root;
-            root["token"] = token_;
-            root["expireAt"] = Json::Int64(expire_at_);
+            root["token"] = token;
+            root["expireAt"] = Json::Int64(expire_at);
             return root;
         }
     };

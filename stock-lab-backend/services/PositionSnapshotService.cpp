@@ -42,34 +42,34 @@ void service::PositionSnapshotService::get_position_snapshots(int64_t user_id, R
                 vo::PositionSnapshotDetailVo detail_vo = vo::PositionSnapshotDetailVo::from_model(position_snapshot);
 
                 util::Decimal net_investment_amount = total_buy_amount - total_sell_amount + commission;
-                detail_vo.net_investment_amount_ = util::format_decimal(net_investment_amount);
+                detail_vo.net_investment_amount = util::format_decimal(net_investment_amount);
 
                 util::Decimal diluted_cost = net_investment_amount / position_quantity;
-                detail_vo.diluted_cost_ = util::format_decimal(diluted_cost);
+                detail_vo.diluted_cost = util::format_decimal(diluted_cost);
 
                 std::optional<dto::Quote> quote = quote_service_.get_latest_quote(position_snapshot.getValueOfSymbol());
                 if (!quote.has_value())
                 {
                     continue;
                 }
-                util::Decimal latest_price = quote.value().latest_price_;
-                detail_vo.latest_price_ = util::format_decimal(latest_price);
+                util::Decimal latest_price = quote.value().latest_price;
+                detail_vo.latest_price = util::format_decimal(latest_price);
 
                 util::Decimal current_market_value = latest_price * position_quantity;
                 util::Decimal price_spread = latest_price - diluted_cost;
                 util::Decimal total_profit = price_spread * position_quantity;
-                detail_vo.total_profit_ = util::format_decimal(total_profit);
+                detail_vo.total_profit = util::format_decimal(total_profit);
                 snapshot_profit += current_market_value;
                 cumulative_profit += current_market_value;
-                detail_vo.cumulative_profit_ = util::format_decimal(snapshot_profit);
+                detail_vo.cumulative_profit = util::format_decimal(snapshot_profit);
 
                 util::Decimal ref_return_rate = total_profit / total_buy_amount * 100;
-                detail_vo.ref_return_rate_ = util::format_decimal(ref_return_rate);
+                detail_vo.ref_return_rate = util::format_decimal(ref_return_rate);
 
                 if (net_investment_amount > 0)
                 {
                     util::Decimal true_return_rate = total_profit / net_investment_amount * 100;
-                    detail_vo.true_return_rate_ = util::format_decimal(true_return_rate);
+                    detail_vo.true_return_rate = util::format_decimal(true_return_rate);
                 }
 
                 total_net_investment_amount += net_investment_amount;
@@ -83,7 +83,7 @@ void service::PositionSnapshotService::get_position_snapshots(int64_t user_id, R
                 for (auto& pair : result)
                 {
                     util::Decimal ratio = pair.second / final_total_net_investment_amount;
-                    pair.first.ratio_ = util::format_decimal(ratio);
+                    pair.first.ratio = util::format_decimal(ratio);
                 }
                 std::sort(
                     result.begin(),

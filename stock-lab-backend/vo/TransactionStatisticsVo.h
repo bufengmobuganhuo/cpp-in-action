@@ -11,12 +11,12 @@ namespace vo
 {
     struct TransactionStatisticsVo
     {
-        std::string symbol_;
-        std::string total_invest_times_;
-        std::string total_invest_amount_;
-        std::string total_invest_qty_;
-        std::string total_invest_commission_;
-        std::string next_target_value_;
+        std::string symbol;
+        std::string total_invest_times;
+        std::string total_invest_amount;
+        std::string total_invest_qty;
+        std::string total_invest_commission;
+        std::string next_target_value;
 
         static std::string strip_trailing_zeros(std::string value)
         {
@@ -40,11 +40,11 @@ namespace vo
         Json::Value to_json() const
         {
             Json::Value root;
-            root["totalInvestTimes"] = total_invest_times_;
-            root["totalInvestAmount"] = strip_trailing_zeros(total_invest_amount_);
-            root["totalInvestQty"] = strip_trailing_zeros(total_invest_qty_);
-            root["totalInvestCommission"] = strip_trailing_zeros(total_invest_commission_);
-            root["nextTargetValue"] = strip_trailing_zeros(next_target_value_);
+            root["totalInvestTimes"] = total_invest_times;
+            root["totalInvestAmount"] = strip_trailing_zeros(total_invest_amount);
+            root["totalInvestQty"] = strip_trailing_zeros(total_invest_qty);
+            root["totalInvestCommission"] = strip_trailing_zeros(total_invest_commission);
+            root["nextTargetValue"] = strip_trailing_zeros(next_target_value);
             return root;
         }
     };

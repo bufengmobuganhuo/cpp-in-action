@@ -11,13 +11,13 @@ namespace dto
 {
     struct Quote
     {
-        util::Decimal latest_price_;
+        util::Decimal latest_price;
     };
 
     static Quote from_json(Json::Value root)
     {
         Quote quote;
-        quote.latest_price_ = root.get("c", "").asFloat();
+        quote.latest_price = root.get("c", "").asFloat();
         return quote;
     }
 }

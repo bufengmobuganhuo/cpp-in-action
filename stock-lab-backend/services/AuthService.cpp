@@ -18,13 +18,13 @@ void service::AuthService::send_verify_code(const dto::LoginDto& login_dto, Resp
     auto err = login_dto.validate();
     if (err.has_value())
     {
-        const auto code = dto::result_code_info(dto::ResultCode::ParamError).code_;
+        const auto code = dto::result_code_info(dto::ResultCode::ParamError).code;
         callback(dto::JsonResult::fail(code, err.value(), drogon::k400BadRequest));
         return;
     }
 
     auto callback_ptr = std::make_shared<ResponseCallback>(std::move(callback));
-    const std::string email = login_dto.email_;
+    const std::string email = login_dto.email;
 
     email_whitelist_repository_.exists_by_email(
         email,
@@ -65,8 +65,8 @@ void service::AuthService::send_verify_code(const dto::LoginDto& login_dto, Resp
 
 void service::AuthService::verify_code(const dto::LoginDto& login_dto, ResponseCallback callback)
 {
-    const std::string email = login_dto.email_;
-    const std::string verify_code = login_dto.verify_code_;
+    const std::string email = login_dto.email;
+    const std::string verify_code = login_dto.verify_code;
     const auto callback_ptr = std::make_shared<ResponseCallback>(std::move(callback));
     const auto on_db_error = [callback_ptr](const drogon::orm::DrogonDbException& e)
     {
@@ -105,8 +105,8 @@ void service::AuthService::verify_code(const dto::LoginDto& login_dto, ResponseC
                     ).count();
 
                     dto::LoginRespDto login_resp_dto;
-                    login_resp_dto.token_ = token;
-                    login_resp_dto.expire_at_ = expire_at;
+                    login_resp_dto.token = token;
+                    login_resp_dto.expire_at = expire_at;
                     (*callback_ptr)(dto::JsonResult::ok(login_resp_dto.to_json()));
                 },
                 on_db_error);

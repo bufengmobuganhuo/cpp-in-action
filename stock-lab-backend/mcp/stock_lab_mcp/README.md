@@ -47,7 +47,18 @@ uvicorn server:app --host 127.0.0.1 --port 8090
 
 ### `get_transactions`
 
-参数：包含首尾日期的 `start_date` 和 `end_date`（格式为 `YYYY-MM-DD`）、可选的 `plan_id`、`symbol`、`page_size`（1 到 100）以及 `last_id`。返回 `pageNum`、`pageSize`、`total`、`data`、`nextLastId` 和 `hasMore`。每条记录包含 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`action`（`BUY` / `SELL`）、`filledAmount`、`commission`、`planId` 和 `remark`。结果按时间从新到旧排列。`last_id` 是排他的游标；当 `hasMore` 为 `true` 时，将 `nextLastId` 用作下一次请求的 `last_id`。`total` 统计符合日期、计划或标的，以及游标条件的记录。
+传入包含首尾日期的 `start_date` 和 `end_date`（格式为 `YYYY-MM-DD`），可选参数有 `plan_id`、`symbol`、`page_size`（1 到 100）和 `last_id`。返回 `pageNum`、`pageSize`、`total`、`data`、`summary`、`nextLastId` 和 `hasMore`。每条记录包含 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`action`（`BUY` / `SELL`）、`filledAmount`、`commission`、`planId` 和 `remark`。结果按 ID 降序排列。`total` 是符合筛选条件且 ID 小于本次 `last_id` 的记录数，含当前页。需要更多明细且 `hasMore` 为 `true` 时，将 `nextLastId` 用作下一次请求的 `last_id`。
+
+`summary` 覆盖符合日期和标的或计划筛选条件的全部交易，与游标和每页条数无关。只需汇总时，传 `page_size=1` 查询一次即可。翻页时不能累加各页汇总。旧后端可能省略此字段，缺失时不能当作零。
+
+| 字段 | 含义 |
+| --- | --- |
+| `transactionCount` | 区间交易笔数，整数 |
+| `totalBuyAmount`、`totalSellAmount` | 买入、卖出成交金额 |
+| `totalBuyQty`、`totalSellQty` | 买入、卖出数量 |
+| `netQty` | 买入数量减卖出数量 |
+| `commission` | 买卖佣金合计 |
+| `netInvestmentAmount` | 买入金额减卖出金额再加佣金 |
 
 `symbol` 按完整标的代码匹配（不区分大小写，例如 `goog` 匹配 `GOOG`）；空值视为未筛选。不能同时传入非空的 `symbol` 和 `plan_id`。翻页时保持日期和筛选条件不变。
 

@@ -16,8 +16,8 @@ namespace service
 {
     struct InvestFrequency
     {
-        std::string cron_;
-        std::string frequency_desc_;
+        std::string cron;
+        std::string frequency_desc;
     };
 
     class TransactionPlanService

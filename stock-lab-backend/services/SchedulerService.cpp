@@ -64,12 +64,12 @@ void service::SchedulerService::execute_plan(const drogon_model::stock_lab::Tran
                 [this, plan_ptr, user = std::move(user)](vo::TransactionStatisticsVo vo)
                 {
                     TransactionPlanReminderEmail email;
-                    email.symbol_ = (*plan_ptr).getValueOfSymbol();
-                    email.amount_ = (*plan_ptr).getValueOfAmount();
-                    email.frequency_desc_ = (*plan_ptr).getValueOfFrequencyDesc();
-                    email.total_invest_times_ = vo.total_invest_times_;
-                    email.total_invest_amount_ = vo.total_invest_amount_;
-                    email.target_total_value_ = vo.next_target_value_;
+                    email.symbol = (*plan_ptr).getValueOfSymbol();
+                    email.amount = (*plan_ptr).getValueOfAmount();
+                    email.frequency_desc = (*plan_ptr).getValueOfFrequencyDesc();
+                    email.total_invest_times = vo.total_invest_times;
+                    email.total_invest_amount = vo.total_invest_amount;
+                    email.target_total_value = vo.next_target_value;
                     mail_service_.send_transaction_plan_remind_email(
                         user.getValueOfEmail(),
                         email,

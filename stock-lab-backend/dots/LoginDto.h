@@ -11,18 +11,18 @@ namespace dto
 {
     struct LoginDto
     {
-        std::string email_;
-        std::string verify_code_;
+        std::string email;
+        std::string verify_code;
 
         std::optional<std::string> validate() const
         {
-            if (email_.empty())
+            if (email.empty())
             {
                 return "邮箱不能为空";
             }
             static const std::regex email_regex(
             R"(^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$)");
-            if (!std::regex_match(email_, email_regex))
+            if (!std::regex_match(email, email_regex))
             {
                 return "邮箱格式不合法";
             }
@@ -41,8 +41,8 @@ namespace drogon
         dto::LoginDto login_dto;
         if (json)
         {
-            login_dto.email_ = (*json)["email"].asString();
-            login_dto.verify_code_ = (*json)["verifyCode"].asString();
+            login_dto.email = (*json)["email"].asString();
+            login_dto.verify_code = (*json)["verifyCode"].asString();
         }
         return login_dto;
     }

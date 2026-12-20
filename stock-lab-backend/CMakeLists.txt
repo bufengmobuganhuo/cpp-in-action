@@ -75,6 +75,7 @@ add_executable(${PROJECT_NAME} main.cc
         controllers/BaseCtrl.h
         enums/TransactionPlanFrequency.h
         vo/TransactionRecordVo.h
+        vo/TransactionRecordSummaryVo.h
 )
 
 # ##############################################################################

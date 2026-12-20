@@ -17,8 +17,8 @@ namespace dto
         {
             Json::Value root;
             const auto result_code_info = dto::result_code_info(dto::ResultCode::OK);
-            root["code"] = result_code_info.code_;
-            root["msg"] = std::string(result_code_info.msg_);
+            root["code"] = result_code_info.code;
+            root["msg"] = std::string(result_code_info.msg);
             root["data"] = data;
 
             auto resp = drogon::HttpResponse::newHttpJsonResponse(root);
@@ -36,8 +36,8 @@ namespace dto
         static drogon::HttpResponsePtr fail(ResultCodeInfo result_code_info)
         {
             Json::Value root;
-            root["code"] = result_code_info.code_;
-            root["msg"] = std::string(result_code_info.msg_);
+            root["code"] = result_code_info.code;
+            root["msg"] = std::string(result_code_info.msg);
 
             auto resp = drogon::HttpResponse::newHttpJsonResponse(root);
             resp->setStatusCode(drogon::k200OK);

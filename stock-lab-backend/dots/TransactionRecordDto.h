@@ -18,42 +18,42 @@ namespace dto
 {
     struct TransactionRecordDto
     {
-        std::optional<int64_t> plan_id_;
-        std::string symbol_;
-        std::string action_;
-        std::string filled_price_;
-        std::string filled_qty_;
-        std::string commission_{"0"};
-        std::string filled_datetime_;
-        std::string remark_;
+        std::optional<int64_t> plan_id;
+        std::string symbol;
+        std::string action;
+        std::string filled_price;
+        std::string filled_qty;
+        std::string commission{"0"};
+        std::string filled_datetime;
+        std::string remark;
 
         std::optional<std::string> validate() const
         {
-            if (symbol_.empty())
+            if (symbol.empty())
             {
                 return "股票代码不能为空";
             }
-            if (!enums::parse_order_action(action_).has_value())
+            if (!enums::parse_order_action(action).has_value())
             {
                 return "买卖方向不能为空不能为空";
             }
-            if (!is_valid_decimal(filled_price_))
+            if (!is_valid_decimal(filled_price))
             {
                 return "成交价格不合法";
             }
-            if (!is_valid_decimal(filled_qty_))
+            if (!is_valid_decimal(filled_qty))
             {
                 return "成交数量不合法";
             }
-            if (!is_valid_decimal(commission_))
+            if (!is_valid_decimal(commission))
             {
                 return "佣金不合法";
             }
-            if (!filled_datetime_.empty() && !is_valid_datetime(filled_datetime_))
+            if (!filled_datetime.empty() && !is_valid_datetime(filled_datetime))
             {
                 return "成交时间不合法";
             }
-            if (util::utf8_length(remark_) > 300)
+            if (util::utf8_length(remark) > 300)
             {
                 return "备注长度不能超过300个字符";
             }
@@ -64,25 +64,25 @@ namespace dto
             const int64_t id,
             const int64_t user_id,
             const std::string& filled_amount,
-            const trantor::Date& filled_datetime) const
+            const trantor::Date& parsed_filled_datetime) const
         {
             drogon_model::stock_lab::TransactionRecord record;
             record.setId(id);
             record.setUserId(user_id);
-            if (plan_id_.has_value())
+            if (plan_id.has_value())
             {
-                record.setPlanId(plan_id_.value());
+                record.setPlanId(plan_id.value());
             }
-            record.setSymbol(symbol_);
-            record.setAction(action_);
-            record.setFilledPrice(filled_price_);
-            record.setFilledQty(filled_qty_);
+            record.setSymbol(symbol);
+            record.setAction(action);
+            record.setFilledPrice(filled_price);
+            record.setFilledQty(filled_qty);
             record.setFilledAmount(filled_amount);
-            record.setCommission(commission_);
-            record.setFilledDatetime(filled_datetime);
-            if (!remark_.empty())
+            record.setCommission(commission);
+            record.setFilledDatetime(parsed_filled_datetime);
+            if (!remark.empty())
             {
-                record.setRemark(remark_);
+                record.setRemark(remark);
             }
             record.setDeleted(0);
             return record;
@@ -120,35 +120,35 @@ namespace drogon
         {
             if (json->isMember("planId") && !(*json)["planId"].isNull())
             {
-                transaction_record_dto.plan_id_ = std::stoll((*json)["planId"].asString());
+                transaction_record_dto.plan_id = std::stoll((*json)["planId"].asString());
             }
             if (json->isMember("symbol") && !(*json)["symbol"].isNull())
             {
-                transaction_record_dto.symbol_ = (*json)["symbol"].asString();
+                transaction_record_dto.symbol = (*json)["symbol"].asString();
             }
             if (json->isMember("action") && !(*json)["action"].isNull())
             {
-                transaction_record_dto.action_ = (*json)["action"].asString();
+                transaction_record_dto.action = (*json)["action"].asString();
             }
             if (json->isMember("filledPrice") && !(*json)["filledPrice"].isNull())
             {
-                transaction_record_dto.filled_price_ = (*json)["filledPrice"].asString();
+                transaction_record_dto.filled_price = (*json)["filledPrice"].asString();
             }
             if (json->isMember("filledQty") && !(*json)["filledQty"].isNull())
             {
-                transaction_record_dto.filled_qty_ = (*json)["filledQty"].asString();
+                transaction_record_dto.filled_qty = (*json)["filledQty"].asString();
             }
             if (json->isMember("commission") && !(*json)["commission"].isNull())
             {
-                transaction_record_dto.commission_ = (*json)["commission"].asString();
+                transaction_record_dto.commission = (*json)["commission"].asString();
             }
             if (json->isMember("filledDateTime") && !(*json)["filledDateTime"].isNull())
             {
-                transaction_record_dto.filled_datetime_ = (*json)["filledDateTime"].asString();
+                transaction_record_dto.filled_datetime = (*json)["filledDateTime"].asString();
             }
             if (json->isMember("remark") && !(*json)["remark"].isNull())
             {
-                transaction_record_dto.remark_ = (*json)["remark"].asString();
+                transaction_record_dto.remark = (*json)["remark"].asString();
             }
         }
         return transaction_record_dto;

@@ -30,9 +30,9 @@ namespace dto
 
     struct ResultCodeInfo
     {
-        ResultCode result_code_;
-        int code_;
-        std::string_view msg_;
+        ResultCode result_code;
+        int code;
+        std::string_view msg;
     };
 
     inline constexpr std::array<ResultCodeInfo, 17> k_result_code_infos
@@ -62,7 +62,7 @@ namespace dto
     {
         for (const auto &info : k_result_code_infos)
         {
-            if (info.result_code_ == result_code)
+            if (info.result_code == result_code)
             {
                 return info;
             }
@@ -72,11 +72,11 @@ namespace dto
 
     inline constexpr int code_of(ResultCode result_code)
     {
-        return result_code_info(result_code).code_;
+        return result_code_info(result_code).code;
     }
 
     inline constexpr std::string_view msg_of(ResultCode result_code)
     {
-        return result_code_info(result_code).msg_;
+        return result_code_info(result_code).msg;
     }
 }

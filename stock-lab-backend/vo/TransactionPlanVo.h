@@ -14,18 +14,18 @@ namespace vo
 {
     struct TransactionPlanVo
     {
-        std::string id_;
-        std::string symbol_;
-        std::string name_;
-        std::string amount_;
-        std::string frequency_;
-        std::string frequency_desc_;
-        std::optional<int> week_day_;
-        std::optional<int> week_order_;
-        std::string remind_time_;
-        std::string start_date_;
-        std::string next_execute_time_;
-        bool enabled_{false};
+        std::string id;
+        std::string symbol;
+        std::string name;
+        std::string amount;
+        std::string frequency;
+        std::string frequency_desc;
+        std::optional<int> week_day;
+        std::optional<int> week_order;
+        std::string remind_time;
+        std::string start_date;
+        std::string next_execute_time;
+        bool enabled{false};
 
         static std::string strip_trailing_zeros(std::string value)
         {
@@ -60,44 +60,44 @@ namespace vo
         static TransactionPlanVo from_model(const drogon_model::stock_lab::TransactionPlan& plan)
         {
             TransactionPlanVo vo;
-            vo.id_ = std::to_string(plan.getValueOfId());
-            vo.symbol_ = plan.getValueOfSymbol();
+            vo.id = std::to_string(plan.getValueOfId());
+            vo.symbol = plan.getValueOfSymbol();
 
             if (plan.getAmount())
             {
-                vo.amount_ = strip_trailing_zeros(plan.getValueOfAmount());
+                vo.amount = strip_trailing_zeros(plan.getValueOfAmount());
             }
             if (plan.getFrequency())
             {
-                vo.frequency_ = plan.getValueOfFrequency();
+                vo.frequency = plan.getValueOfFrequency();
             }
             if (plan.getFrequencyDesc())
             {
-                vo.frequency_desc_ = plan.getValueOfFrequencyDesc();
+                vo.frequency_desc = plan.getValueOfFrequencyDesc();
             }
             if (plan.getWeekDay())
             {
-                vo.week_day_ = plan.getValueOfWeekDay();
+                vo.week_day = plan.getValueOfWeekDay();
             }
             if (plan.getWeekOrder())
             {
-                vo.week_order_ = plan.getValueOfWeekOrder();
+                vo.week_order = plan.getValueOfWeekOrder();
             }
             if (plan.getCron())
             {
-                vo.next_execute_time_ = util::next_execution_time(plan.getValueOfCron());
+                vo.next_execute_time = util::next_execution_time(plan.getValueOfCron());
             }
             if (plan.getRemindTime())
             {
-                vo.remind_time_ = format_time_hh_mm(plan.getValueOfRemindTime());
+                vo.remind_time = format_time_hh_mm(plan.getValueOfRemindTime());
             }
             if (plan.getStartDate())
             {
-                vo.start_date_ = format_date_yyyy_mm_dd(*plan.getStartDate());
+                vo.start_date = format_date_yyyy_mm_dd(*plan.getStartDate());
             }
             if (plan.getStatus())
             {
-                vo.enabled_ = plan.getValueOfStatus() == "ENABLED";
+                vo.enabled = plan.getValueOfStatus() == "ENABLED";
             }
 
             return vo;
@@ -106,47 +106,47 @@ namespace vo
         Json::Value to_json() const
         {
             Json::Value root;
-            root["id"] = id_;
-            root["symbol"] = symbol_;
+            root["id"] = id;
+            root["symbol"] = symbol;
 
-            if (!name_.empty())
+            if (!name.empty())
             {
-                root["name"] = name_;
+                root["name"] = name;
             }
-            if (!amount_.empty())
+            if (!amount.empty())
             {
-                root["amount"] = amount_;
+                root["amount"] = amount;
             }
-            if (!frequency_.empty())
+            if (!frequency.empty())
             {
-                root["frequency"] = frequency_;
+                root["frequency"] = frequency;
             }
-            if (!frequency_desc_.empty())
+            if (!frequency_desc.empty())
             {
-                root["frequencyDesc"] = frequency_desc_;
+                root["frequencyDesc"] = frequency_desc;
             }
-            if (week_day_.has_value())
+            if (week_day.has_value())
             {
-                root["weekDay"] = week_day_.value();
+                root["weekDay"] = week_day.value();
             }
-            if (week_order_.has_value())
+            if (week_order.has_value())
             {
-                root["weekOrder"] = week_order_.value();
+                root["weekOrder"] = week_order.value();
             }
-            if (!remind_time_.empty())
+            if (!remind_time.empty())
             {
-                root["remindTime"] = remind_time_;
+                root["remindTime"] = remind_time;
             }
-            if (!start_date_.empty())
+            if (!start_date.empty())
             {
-                root["startDate"] = start_date_;
+                root["startDate"] = start_date;
             }
-            if (!next_execute_time_.empty())
+            if (!next_execute_time.empty())
             {
-                root["nextExecuteTime"] = next_execute_time_;
+                root["nextExecuteTime"] = next_execute_time;
             }
 
-            root["enabled"] = enabled_;
+            root["enabled"] = enabled;
             return root;
         }
     };

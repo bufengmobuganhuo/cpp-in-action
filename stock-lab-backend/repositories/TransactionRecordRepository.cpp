@@ -64,16 +64,28 @@ void repository::TransactionRecordRepository::select_by_plan_id(int64_t user_id,
     );
 }
 
-void repository::TransactionRecordRepository::select_by_page(const std::string& filled_since,
-                                                             const std::string& filled_to, int64_t user_id,
-                                                             std::optional<int64_t> plan_id,
-                                                             const std::string& symbol, int64_t last_id,
-                                                             int page_size,
-                                                             std::function<void(std::vector<Record>, size_t)>
-                                                             on_success,
-                                                             std::function<void(const drogon::orm::DrogonDbException&)>
-                                                             on_error)
+void repository::TransactionRecordRepository::select_by_page(
+    const std::string& filled_since, const std::string& filled_to, int64_t user_id,
+    std::optional<int64_t> plan_id, const std::string& symbol, int64_t last_id, int page_size,
+    std::function<void(std::vector<Record>, size_t, PeriodSummary)> on_success,
+    std::function<void(const drogon::orm::DrogonDbException&)> on_error)
 {
+    // 游标只影响分页剩余条数，区间统计始终覆盖全部匹配记录。
+    static const std::string summary_sql = R"SQL(
+        SELECT COUNT(CASE WHEN id < ? THEN 1 END) AS remaining_count,
+               COUNT(*) AS transaction_count,
+               COALESCE(SUM(CASE WHEN action = 'BUY'  THEN filled_amount ELSE 0 END), 0) AS total_buy_amount,
+               COALESCE(SUM(CASE WHEN action = 'SELL' THEN filled_amount ELSE 0 END), 0) AS total_sell_amount,
+               COALESCE(SUM(CASE WHEN action = 'BUY'  THEN filled_qty ELSE 0 END), 0) AS total_buy_qty,
+               COALESCE(SUM(CASE WHEN action = 'SELL' THEN filled_qty ELSE 0 END), 0) AS total_sell_qty,
+               COALESCE(SUM(commission), 0) AS commission
+        FROM transaction_records
+        WHERE user_id = ? AND deleted = 0
+          AND filled_datetime >= ? AND filled_datetime <= ?
+          AND (? IS NULL OR plan_id = ?)
+          AND (? = '' OR symbol = ?)
+    )SQL";
+
     drogon::orm::Criteria criteria =
         drogon::orm::Criteria(
             Record::Cols::_filled_datetime,
@@ -115,30 +127,31 @@ void repository::TransactionRecordRepository::select_by_page(const std::string& 
             drogon::orm::Criteria(Record::Cols::_symbol, drogon::orm::CompareOperator::EQ, symbol);
     }
     auto mapper = make_mapper<Record>();
-    auto on_success_ptr = std::make_shared<std::function<void(std::vector<Record>, size_t)>>(on_success);
-    auto on_error_ptr = std::make_shared<std::function<void(const drogon::orm::DrogonDbException&)>>(on_error);
     mapper.orderBy(Record::Cols::_id, drogon::orm::SortOrder::DESC)
           .paginate(1, static_cast<size_t>(page_size))
           .findBy(criteria,
-                 [on_success_ptr, criteria, on_error_ptr](std::vector<Record> rows)
+                 [filled_since, filled_to, user_id, plan_id, symbol, last_id,
+                  on_success = std::move(on_success), on_error](std::vector<Record> rows)
                  {
-                     auto mapper = make_mapper<Record>();
-                     mapper.count(
-                         criteria,
-                         [on_success_ptr, rows = std::move(rows)](size_t cnt)
+                     db_client()->execSqlAsync(
+                         summary_sql,
+                         [on_success, rows = std::move(rows)](const drogon::orm::Result& result) mutable
                          {
-                             (*on_success_ptr)(rows, cnt);
+                             const auto row = result[0];
+                             PeriodSummary summary{
+                                 row["transaction_count"].as<size_t>(),
+                                 row["total_buy_amount"].as<std::string>(),
+                                 row["total_sell_amount"].as<std::string>(),
+                                 row["total_buy_qty"].as<std::string>(),
+                                 row["total_sell_qty"].as<std::string>(),
+                                 row["commission"].as<std::string>()
+                             };
+                             on_success(std::move(rows), row["remaining_count"].as<size_t>(), std::move(summary));
                          },
-                         [on_error_ptr](const drogon::orm::DrogonDbException& e)
-                         {
-                             (*on_error_ptr)(e);
-                         }
+                         on_error, last_id, user_id, filled_since, filled_to, plan_id, plan_id, symbol, symbol
                      );
                  },
-                 [on_error_ptr](const drogon::orm::DrogonDbException& e)
-                 {
-                     (*on_error_ptr)(e);
-                 }
+                 on_error
           );
 }
 
