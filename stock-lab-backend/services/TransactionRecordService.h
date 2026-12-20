@@ -27,6 +27,7 @@ namespace service
             const std::string& filled_to,
             int64_t user_id,
             std::optional<int64_t> plan_id,
+            const std::string& symbol,
             int64_t last_id,
             int page_size,
             ResponseCallback callback);

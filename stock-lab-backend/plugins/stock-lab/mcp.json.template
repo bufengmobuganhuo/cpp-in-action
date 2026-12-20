@@ -8,7 +8,7 @@
         "com.openai": {
           "auth": {
             "type": "oauth",
-            "baseScopes": ["portfolio:read"]
+            "baseScopes": ["portfolio:read", "portfolio:write"]
           }
         }
       }

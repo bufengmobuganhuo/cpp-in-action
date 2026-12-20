@@ -53,8 +53,9 @@ void TransactionRecordCtrl::get_latest_transaction_records(const HttpRequestPtr&
         return;
     }
     std::optional<int> page_size = util::parse_int(req->getParameter("pageSize"));
+    const std::string symbol = req->getParameter("symbol");
     transaction_record_service_.get_transaction_records(start_date, end_date, user_id.value(),
-                                                        std::nullopt, last_id.value(),
+                                                        std::nullopt, symbol, last_id.value(),
                                                         page_size.value_or(10), std::move(callback));
 }
 
@@ -84,6 +85,6 @@ void TransactionRecordCtrl::get_transaction_records_by_plan_id(const HttpRequest
     }
     std::optional<int> page_size = util::parse_int(req->getParameter("pageSize"));
     transaction_record_service_.get_transaction_records(start_date, end_date, user_id.value(),
-                                                        plan_id, last_id.value(),
+                                                        plan_id, "", last_id.value(),
                                                         page_size.value_or(10), std::move(callback));
 }

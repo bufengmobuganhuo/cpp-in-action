@@ -36,6 +36,7 @@ namespace filter
         util::JwtUtil jwt_util;
         std::string user_id;
         bool read_only = false;
+        bool ai_token = false;
         try
         {
             user_id = jwt_util.resolve_user_id(token);
@@ -49,8 +50,16 @@ namespace filter
                 {
                     throw std::runtime_error("missing read-only token audience");
                 }
-                user_id = jwt_util.resolve_read_only_user_id(token, audience);
-                read_only = true;
+                try
+                {
+                    user_id = jwt_util.resolve_read_only_user_id(token, audience);
+                    read_only = true;
+                }
+                catch (const std::exception&)
+                {
+                    user_id = jwt_util.resolve_ai_user_id(token, audience);
+                    ai_token = true;
+                }
             }
             catch (const std::exception& e)
             {
@@ -71,6 +80,24 @@ namespace filter
                 path == "/api/transaction/record/list-by-plan" ||
                 path == "/api/transaction/record/statistic";
             if (req->method() != drogon::Get || !allowed_path)
+            {
+                auto resp = dto::JsonResult::fail(dto::ResultCode::AuthError);
+                resp->setStatusCode(drogon::k403Forbidden);
+                fcb(resp);
+                return;
+            }
+        }
+        if (ai_token)
+        {
+            const std::string path = req->path();
+            const bool allowed_read_path = path == "/api/position-snapshot/list" ||
+                path == "/api/transaction/plan/list" ||
+                path == "/api/transaction/record/list" ||
+                path == "/api/transaction/record/list-by-plan" ||
+                path == "/api/transaction/record/statistic";
+            const bool allowed_write = req->method() == drogon::Post &&
+                path == "/api/transaction/record";
+            if (!allowed_write && !(req->method() == drogon::Get && allowed_read_path))
             {
                 auto resp = dto::JsonResult::fail(dto::ResultCode::AuthError);
                 resp->setStatusCode(drogon::k403Forbidden);

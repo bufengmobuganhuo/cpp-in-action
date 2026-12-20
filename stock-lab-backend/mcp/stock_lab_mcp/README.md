@@ -1,6 +1,6 @@
 # Stock Lab 远程 MCP 服务
 
-本服务通过 Streamable HTTP 提供只读投资组合工具，并为 ChatGPT 插件提供 OAuth 授权码 + PKCE 登录流程。服务使用 Stock Lab 现有的邮箱验证码和登录接口；不会创建匿名账户，也不会接受提示词中提供的令牌。
+本服务通过 Streamable HTTP 提供投资组合读取和新增交易记录工具，并为 ChatGPT 插件提供 OAuth 授权码 + PKCE 登录流程。新增记录前应由用户在客户端确认工具调用及请求字段。
 
 ## 运行配置
 
@@ -29,9 +29,9 @@ uvicorn server:app --host 127.0.0.1 --port 8090
 
 ## OAuth 行为
 
-服务会发布 MCP 受保护资源和 OAuth 授权服务器元数据，支持动态客户端注册，强制使用 PKCE S256，校验资源地址和受众，并且只重定向到已注册的 ChatGPT HTTPS Connector 地址。用户在 MCP 服务提供的授权页面输入邮箱及邮件验证码。随后服务使用登录 JWT 换取有效期 30 天、范围为 `portfolio:read` 的 JWT，并将此只读令牌返回给 ChatGPT。登录 JWT 不会返回给 ChatGPT。
+服务会发布 MCP 受保护资源和 OAuth 授权服务器元数据，支持动态客户端注册，强制使用 PKCE S256，校验资源地址和受众，并且只重定向到已注册的 ChatGPT HTTPS Connector 地址。用户在 MCP 服务提供的授权页面输入邮箱及邮件验证码。随后服务使用登录 JWT 换取有效期 30 天、范围为 `portfolio:read portfolio:write` 的专用 JWT，并将其返回给 ChatGPT。该令牌仅允许读取投资组合和新增交易记录。登录 JWT 不会返回给 ChatGPT。
 
-后端只允许此类令牌访问五个投资组合读取路由，且只允许使用 GET 方法。轮换 `STOCK_LAB_AI_JWT_SECRET` 会撤销所有已签发的只读令牌。用户可以在 ChatGPT 中断开插件；如需立即全局撤销令牌，轮换此密钥并重启后端和 MCP 服务。
+后端仅允许此类令牌访问投资组合读取路由及 `POST /api/transaction/record`。轮换 `STOCK_LAB_AI_JWT_SECRET` 会撤销所有已签发的AI 令牌。用户可以在 ChatGPT 中断开插件；如需立即全局撤销令牌，轮换此密钥并重启后端和 MCP 服务。
 
 ## 工具及返回字段
 
@@ -47,7 +47,9 @@ uvicorn server:app --host 127.0.0.1 --port 8090
 
 ### `get_transactions`
 
-参数：包含首尾日期的 `start_date` 和 `end_date`（格式为 `YYYY-MM-DD`）、可选的 `plan_id`、`page_size`（1 到 100）以及 `last_id`。返回 `pageNum`、`pageSize`、`total`、`data`、`nextLastId` 和 `hasMore`。每条记录包含 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`action`（`BUY` / `SELL`）、`filledAmount`、`commission`、`planId` 和 `remark`。结果按时间从新到旧排列。`last_id` 是排他的游标；当 `hasMore` 为 `true` 时，将 `nextLastId` 用作下一次请求的 `last_id`。`total` 统计符合日期、计划和游标条件的记录。
+参数：包含首尾日期的 `start_date` 和 `end_date`（格式为 `YYYY-MM-DD`）、可选的 `plan_id`、`symbol`、`page_size`（1 到 100）以及 `last_id`。返回 `pageNum`、`pageSize`、`total`、`data`、`nextLastId` 和 `hasMore`。每条记录包含 `id`、`symbol`、`filledDateTime`（本地时间戳）、`filledQty`、`filledPrice`、`action`（`BUY` / `SELL`）、`filledAmount`、`commission`、`planId` 和 `remark`。结果按时间从新到旧排列。`last_id` 是排他的游标；当 `hasMore` 为 `true` 时，将 `nextLastId` 用作下一次请求的 `last_id`。`total` 统计符合日期、计划或标的，以及游标条件的记录。
+
+`symbol` 按完整标的代码匹配（不区分大小写，例如 `goog` 匹配 `GOOG`）；空值视为未筛选。不能同时传入非空的 `symbol` 和 `plan_id`。翻页时保持日期和筛选条件不变。
 
 ### `get_plan_statistics`
 
@@ -100,3 +102,7 @@ python3 plugins/stock-lab/package_plugin.py \
 ```
 
 将生成的 ZIP 上传到 ChatGPT 插件界面。ZIP 只包含 manifest、MCP endpoint 配置和 Skill 指引，不包含后端代码或密钥。重新上传后，在 ChatGPT 中重新连接或刷新插件工具，使新 Skill 和工具描述生效。
+
+### `add_transaction`
+
+提交一条买入或卖出交易，字段映射到后端交易记录 DTO。客户端应在调用前展示并让用户确认完整工具参数；卖出记录还会经过后端持仓数量校验。参数包括 `symbol`、`action`、`filled_price`、`filled_qty`、可选的 `commission`、`filled_date_time`、`plan_id` 和 `remark`。时间格式为 `YYYY-MM-DD HH:MM:SS`，备注最多 300 个字符。写入后后端在同一事务中更新持仓快照。

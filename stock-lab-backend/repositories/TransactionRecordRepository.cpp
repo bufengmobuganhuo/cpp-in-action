@@ -66,7 +66,8 @@ void repository::TransactionRecordRepository::select_by_plan_id(int64_t user_id,
 
 void repository::TransactionRecordRepository::select_by_page(const std::string& filled_since,
                                                              const std::string& filled_to, int64_t user_id,
-                                                             std::optional<int64_t> plan_id, int64_t last_id,
+                                                             std::optional<int64_t> plan_id,
+                                                             const std::string& symbol, int64_t last_id,
                                                              int page_size,
                                                              std::function<void(std::vector<Record>, size_t)>
                                                              on_success,
@@ -107,6 +108,11 @@ void repository::TransactionRecordRepository::select_by_page(const std::string& 
     {
         criteria = criteria &&
             drogon::orm::Criteria(Record::Cols::_plan_id, drogon::orm::CompareOperator::EQ, plan_id.value());
+    }
+    if (!symbol.empty())
+    {
+        criteria = criteria &&
+            drogon::orm::Criteria(Record::Cols::_symbol, drogon::orm::CompareOperator::EQ, symbol);
     }
     auto mapper = make_mapper<Record>();
     auto on_success_ptr = std::make_shared<std::function<void(std::vector<Record>, size_t)>>(on_success);

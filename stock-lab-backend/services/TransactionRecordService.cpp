@@ -222,7 +222,8 @@ void service::TransactionRecordService::add_transaction_record(const dto::Transa
 
 void service::TransactionRecordService::get_transaction_records(const std::string& filled_since,
                                                                 const std::string& filled_to, int64_t user_id,
-                                                                std::optional<int64_t> plan_id, int64_t last_id,
+                                                                std::optional<int64_t> plan_id,
+                                                                const std::string& symbol, int64_t last_id,
                                                                 int page_size,
                                                                 ResponseCallback callback)
 {
@@ -230,6 +231,17 @@ void service::TransactionRecordService::get_transaction_records(const std::strin
     {
         callback(dto::JsonResult::fail(dto::ResultCode::ParamError));
         return;
+    }
+    std::string normalized_symbol;
+    const auto first_symbol_char = symbol.find_first_not_of(" \t\r\n");
+    if (first_symbol_char != std::string::npos)
+    {
+        const auto last_symbol_char = symbol.find_last_not_of(" \t\r\n");
+        normalized_symbol = symbol.substr(first_symbol_char, last_symbol_char - first_symbol_char + 1);
+        for (char& ch : normalized_symbol)
+        {
+            if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+        }
     }
     const std::string filled_datetime_since = filled_since + " 00:00:00";
     const std::string filled_datetime_to = filled_to + " 23:59:59";
@@ -239,6 +251,7 @@ void service::TransactionRecordService::get_transaction_records(const std::strin
         filled_datetime_to,
         user_id,
         plan_id,
+        normalized_symbol,
         last_id,
         page_size,
         [page_size, callback_ptr](std::vector<drogon_model::stock_lab::TransactionRecord> rows, size_t cnt)

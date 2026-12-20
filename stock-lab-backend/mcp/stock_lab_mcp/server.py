@@ -1,4 +1,4 @@
-"""Remote read-only MCP and OAuth bridge for Stock Lab."""
+"""Remote MCP and OAuth bridge for Stock Lab."""
 
 from __future__ import annotations
 
@@ -61,7 +61,8 @@ if backend_parsed.scheme != "https" and backend_parsed.hostname not in {"127.0.0
     raise RuntimeError("STOCK_LAB_BACKEND_URL must use HTTPS outside local development")
 RESOURCE_METADATA_URL = f"{PUBLIC_URL}/.well-known/oauth-protected-resource"
 AUTHORIZATION_METADATA_URL = f"{PUBLIC_URL}/.well-known/oauth-authorization-server"
-AI_SCOPE = "portfolio:read"
+AI_SCOPES = ("portfolio:read", "portfolio:write")
+AI_SCOPE = " ".join(AI_SCOPES)
 ACCESS_TOKEN_CONTEXT: ContextVar[str | None] = ContextVar("stock_lab_access_token", default=None)
 
 
@@ -152,7 +153,7 @@ def html_form(tx_id: str, email: str = "", sent: bool = False, error: str = "") 
     message = "<p>验证码已发送，请查收邮件。</p>" if sent else ""
     error_block = f"<p role='alert' style='color:#b42318'>{html.escape(error)}</p>" if error else ""
     contents = (
-        "<p>登录 Stock Lab 后，ChatGPT 只能读取你的持仓、定投计划和交易记录。</p>"
+        "<p>登录 Stock Lab 后，ChatGPT 可以读取投资组合并在你确认 HTTP 请求后新增交易记录。</p>"
         f"{message}{error_block}<form method='post' action='/authorize'>"
         f"<input type='hidden' name='tx_id' value='{safe_tx}'>"
         "<label>邮箱<br><input required type='email' name='email' autocomplete='email' "
@@ -160,7 +161,7 @@ def html_form(tx_id: str, email: str = "", sent: bool = False, error: str = "") 
         "<button name='action' value='send_code' type='submit' formnovalidate>发送验证码</button><br><br>"
         "<label>邮箱验证码<br><input required inputmode='numeric' name='verify_code' "
         "autocomplete='one-time-code' style='width:100%;padding:.6rem'></label><br><br>"
-        "<button name='action' value='authorize' type='submit'>授权只读访问</button></form>"
+        "<button name='action' value='authorize' type='submit'>授权读取和新增交易记录</button></form>"
     )
     return page("连接 Stock Lab", contents)
 
@@ -200,7 +201,20 @@ async def backend_get(path: str, params: dict[str, Any] | None = None) -> Any:
     return result_data(response.json())
 
 
-def decode_read_token(token: str) -> dict[str, Any]:
+async def backend_post_authenticated(path: str, body: dict[str, Any]) -> Any:
+    token = ACCESS_TOKEN_CONTEXT.get()
+    if not token:
+        raise RuntimeError("No authenticated Stock Lab access token")
+    async with httpx.AsyncClient(timeout=30, verify=VERIFY_TLS) as client:
+        response = await client.post(
+            f"{BACKEND_URL}{path}", json=body,
+            headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
+        )
+    response.raise_for_status()
+    return result_data(response.json())
+
+
+def decode_ai_token(token: str) -> dict[str, Any]:
     claims = jwt.decode(
         token,
         AI_JWT_SECRET,
@@ -209,8 +223,8 @@ def decode_read_token(token: str) -> dict[str, Any]:
         issuer="stock-lab-backend",
         options={"require": ["sub", "exp", "iat", "iss", "aud", "scope", "read_only"]},
     )
-    if claims.get("scope") != AI_SCOPE or claims.get("read_only") is not True:
-        raise jwt.InvalidTokenError("read-only scope is required")
+    if claims.get("scope") != AI_SCOPE or claims.get("read_only") is not False:
+        raise jwt.InvalidTokenError("read/write scope is required")
     return claims
 
 
@@ -230,7 +244,7 @@ class MCPAuthMiddleware:
             return
         token = raw[7:].strip()
         try:
-            decode_read_token(token)
+            decode_ai_token(token)
         except Exception:
             await self._unauthorized(send)
             return
@@ -312,8 +326,12 @@ async def get_transactions(
     plan_id: int | None = None,
     page_size: int = 50,
     last_id: int = 9223372036854775807,
+    symbol: str | None = None,
 ) -> dict[str, Any]:
-    """Read transactions in an inclusive date range, optionally for one plan.
+    """Read transactions in an inclusive date range, optionally for one symbol or plan.
+
+    symbol is an exact ticker match, case-insensitive. Do not combine a
+    nonblank symbol with plan_id. Use the same filters on each cursor page.
 
     Returns pageNum, pageSize, total (matching records older than last_id),
     data (records), nextLastId, and hasMore. Each record has id, symbol,
@@ -335,6 +353,9 @@ async def get_transactions(
         raise ValueError("dates must use YYYY-MM-DD format") from exc
     if end_value < start_value:
         raise ValueError("end_date must not be earlier than start_date")
+    ticker = symbol.strip().upper() if symbol is not None else ""
+    if ticker and plan_id is not None:
+        raise ValueError("symbol and plan_id cannot be used together")
     path = "/api/transaction/record/list-by-plan" if plan_id is not None else "/api/transaction/record/list"
     params: dict[str, Any] = {
         "startDate": start_date,
@@ -344,6 +365,8 @@ async def get_transactions(
     }
     if plan_id is not None:
         params["planId"] = plan_id
+    if ticker:
+        params["symbol"] = ticker
     data = await backend_get(path, params)
     if not isinstance(data, dict):
         return {"data": data}
@@ -376,6 +399,55 @@ async def get_plan_statistics(plan_id: int) -> dict[str, Any]:
     return data if isinstance(data, dict) else {"data": data}
 
 
+@mcp.tool()
+async def add_transaction(
+    symbol: str,
+    action: str,
+    filled_price: str,
+    filled_qty: str,
+    commission: str = "0",
+    filled_date_time: str | None = None,
+    plan_id: int | None = None,
+    remark: str | None = None,
+) -> dict[str, Any]:
+    """Add one confirmed BUY or SELL transaction to Stock Lab.
+
+    The user must review and confirm the HTTP request fields before submission.
+    symbol is the ticker; action is BUY or SELL; filled_price, filled_qty, and
+    commission are decimal strings; filled_date_time uses YYYY-MM-DD HH:MM:SS;
+    plan_id is optional. remark is optional user-provided text (at most 300
+    characters); if the user supplies a remark, pass it through unchanged.
+    Adding the record also updates the holding snapshot in the backend.
+    """
+    if not symbol.strip():
+        raise ValueError("symbol is required")
+    action = action.upper()
+    if action not in {"BUY", "SELL"}:
+        raise ValueError("action must be BUY or SELL")
+    decimal_pattern = re.compile(r"^-?\d{1,10}(\.\d{1,5})?$")
+    for name, value in (("filled_price", filled_price), ("filled_qty", filled_qty), ("commission", commission)):
+        if not decimal_pattern.fullmatch(value):
+            raise ValueError(f"{name} must have at most 10 integer and 5 fractional digits")
+    if filled_date_time is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", filled_date_time):
+        raise ValueError("filled_date_time must use YYYY-MM-DD HH:MM:SS")
+    if plan_id is not None and plan_id <= 0:
+        raise ValueError("plan_id must be positive")
+    if remark is not None and len(remark) > 300:
+        raise ValueError("remark must be at most 300 characters")
+    body: dict[str, Any] = {
+        "symbol": symbol.strip(), "action": action, "filledPrice": filled_price,
+        "filledQty": filled_qty, "commission": commission,
+    }
+    if filled_date_time is not None:
+        body["filledDateTime"] = filled_date_time
+    if plan_id is not None:
+        body["planId"] = plan_id
+    if remark is not None:
+        body["remark"] = remark
+    data = await backend_post_authenticated("/api/transaction/record", body)
+    return data if isinstance(data, dict) else {"result": data}
+
+
 def oauth_client(client_id: str) -> list[str] | None:
     with sqlite3.connect(STATE_DB) as db:
         row = db.execute(
@@ -388,7 +460,7 @@ async def protected_resource(_: Request) -> JSONResponse:
     return JSONResponse({
         "resource": PUBLIC_URL,
         "authorization_servers": [PUBLIC_URL],
-        "scopes_supported": [AI_SCOPE],
+        "scopes_supported": list(AI_SCOPES),
         "resource_documentation": f"{PUBLIC_URL}/",
     }, headers={"Cache-Control": "public, max-age=300"})
 
@@ -405,7 +477,7 @@ async def authorization_server_metadata(_: Request) -> JSONResponse:
         "grant_types_supported": ["authorization_code"],
         "response_types_supported": ["code"],
         "code_challenge_methods_supported": ["S256"],
-        "scopes_supported": [AI_SCOPE],
+        "scopes_supported": list(AI_SCOPES),
     }, headers={"Cache-Control": "public, max-age=300"})
 
 
@@ -460,7 +532,7 @@ async def authorize(request: Request) -> Response:
         if resource != PUBLIC_URL:
             return oauth_error_redirect(redirect_uri, query.get("state", ""), "invalid_target")
         requested_scopes = set(query.get("scope", AI_SCOPE).split())
-        if requested_scopes - {AI_SCOPE}:
+        if requested_scopes - set(AI_SCOPES):
             return oauth_error_redirect(redirect_uri, query.get("state", ""), "invalid_scope")
         if not query.get("state"):
             return oauth_error_redirect(redirect_uri, "", "invalid_request")
@@ -513,7 +585,7 @@ async def authorize(request: Request) -> Response:
         ai_payload = await backend_post("/api/auth/ai-token", {}, token=full_token)
         ai_data = result_data(ai_payload)
         read_token = str(ai_data["accessToken"])
-        claims = decode_read_token(read_token)
+        claims = decode_ai_token(read_token)
     except Exception:
         return html_form(tx_id, email, sent=True, error="验证码无效或授权失败，请重新申请验证码。")
 

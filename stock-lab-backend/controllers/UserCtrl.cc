@@ -39,15 +39,15 @@ void UserCtrl::create_ai_token(const HttpRequestPtr& req,
             std::chrono::milliseconds(util::JwtUtil::k_expiration_time_mills);
         util::JwtUtil jwt_util;
         Json::Value data;
-        data["accessToken"] = jwt_util.create_read_only(user_id, expire_at, audience_env);
+        data["accessToken"] = jwt_util.create_ai_token(user_id, expire_at, audience_env);
         data["expireAt"] = Json::Int64(std::chrono::duration_cast<std::chrono::milliseconds>(
             expire_at.time_since_epoch()).count());
-        data["scope"] = "portfolio:read";
+        data["scope"] = "portfolio:read portfolio:write";
         callback(dto::JsonResult::ok(data));
     }
     catch (const std::exception& e)
     {
-        LOG_ERROR << "failed to issue AI read-only token: " << e.what();
+        LOG_ERROR << "failed to issue AI token: " << e.what();
         callback(dto::JsonResult::fail(dto::ResultCode::InternalError));
     }
 }
