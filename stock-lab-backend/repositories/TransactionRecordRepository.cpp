@@ -67,12 +67,12 @@ void repository::TransactionRecordRepository::select_by_plan_id(int64_t user_id,
 void repository::TransactionRecordRepository::select_by_page(
     const std::string& filled_since, const std::string& filled_to, int64_t user_id,
     std::optional<int64_t> plan_id, const std::string& symbol, int64_t last_id, int page_size,
-    std::function<void(std::vector<Record>, size_t, PeriodSummary)> on_success,
+    std::function<void(std::vector<Record>, size_t, std::vector<SymbolSummary>)> on_success,
     std::function<void(const drogon::orm::DrogonDbException&)> on_error)
 {
     // 游标只影响分页剩余条数，区间统计始终覆盖全部匹配记录。
     static const std::string summary_sql = R"SQL(
-        SELECT COUNT(CASE WHEN id < ? THEN 1 END) AS remaining_count,
+        SELECT symbol, COUNT(CASE WHEN id < ? THEN 1 END) AS remaining_count,
                COUNT(*) AS transaction_count,
                COALESCE(SUM(CASE WHEN action = 'BUY'  THEN filled_amount ELSE 0 END), 0) AS total_buy_amount,
                COALESCE(SUM(CASE WHEN action = 'SELL' THEN filled_amount ELSE 0 END), 0) AS total_sell_amount,
@@ -84,6 +84,7 @@ void repository::TransactionRecordRepository::select_by_page(
           AND filled_datetime >= ? AND filled_datetime <= ?
           AND (? IS NULL OR plan_id = ?)
           AND (? = '' OR symbol = ?)
+        GROUP BY symbol
     )SQL";
 
     drogon::orm::Criteria criteria =
@@ -137,16 +138,23 @@ void repository::TransactionRecordRepository::select_by_page(
                          summary_sql,
                          [on_success, rows = std::move(rows)](const drogon::orm::Result& result) mutable
                          {
-                             const auto row = result[0];
-                             PeriodSummary summary{
-                                 row["transaction_count"].as<size_t>(),
-                                 row["total_buy_amount"].as<std::string>(),
-                                 row["total_sell_amount"].as<std::string>(),
-                                 row["total_buy_qty"].as<std::string>(),
-                                 row["total_sell_qty"].as<std::string>(),
-                                 row["commission"].as<std::string>()
-                             };
-                             on_success(std::move(rows), row["remaining_count"].as<size_t>(), std::move(summary));
+                             size_t remaining_count = 0;
+                             std::vector<SymbolSummary> summaries;
+                             summaries.reserve(result.size());
+                             for (const auto& row : result)
+                             {
+                                 remaining_count += row["remaining_count"].as<size_t>();
+                                 summaries.push_back({
+                                     row["symbol"].as<std::string>(),
+                                     row["transaction_count"].as<size_t>(),
+                                     row["total_buy_amount"].as<std::string>(),
+                                     row["total_sell_amount"].as<std::string>(),
+                                     row["total_buy_qty"].as<std::string>(),
+                                     row["total_sell_qty"].as<std::string>(),
+                                     row["commission"].as<std::string>()
+                                 });
+                             }
+                             on_success(std::move(rows), remaining_count, std::move(summaries));
                          },
                          on_error, last_id, user_id, filled_since, filled_to, plan_id, plan_id, symbol, symbol
                      );

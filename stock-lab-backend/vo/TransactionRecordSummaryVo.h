@@ -4,6 +4,7 @@
 
 #pragma once
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <json/value.h>
 
@@ -19,6 +20,10 @@ namespace vo
         std::string net_qty; // 净买入数量
         std::string net_investment_amount; // 净投入资金
         std::string commission; // 佣金成本
+        std::optional<std::string> current_market_value;
+        std::optional<std::string> total_profit;
+        std::optional<std::string> ref_return_rate;
+        std::optional<std::string> true_return_rate;
 
         Json::Value to_json() const
         {
@@ -31,6 +36,10 @@ namespace vo
             root["totalBuyQty"] = total_buy_qty;
             root["totalSellQty"] = total_sell_qty;
             root["netQty"] = net_qty;
+            root["currentMarketValue"] = current_market_value ? Json::Value(*current_market_value) : Json::Value();
+            root["totalProfit"] = total_profit ? Json::Value(*total_profit) : Json::Value();
+            root["refReturnRate"] = ref_return_rate ? Json::Value(*ref_return_rate) : Json::Value();
+            root["trueReturnRate"] = true_return_rate ? Json::Value(*true_return_rate) : Json::Value();
             return root;
         }
     };

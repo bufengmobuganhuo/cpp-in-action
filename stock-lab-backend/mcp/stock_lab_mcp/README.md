@@ -59,6 +59,12 @@ uvicorn server:app --host 127.0.0.1 --port 8090
 | `netQty` | 买入数量减卖出数量 |
 | `commission` | 买卖佣金合计 |
 | `netInvestmentAmount` | 买入金额减卖出金额再加佣金 |
+| `currentMarketValue` | 各标的区间净买入数量乘最新价，再求和。净卖出时可能为负 |
+| `totalProfit` | 上述市值减去净投入金额 |
+| `refReturnRate` | 损益除以买入金额的百分比 |
+| `trueReturnRate` | 损益除以净投入金额的百分比 |
+
+损益仅对筛选出的交易按最新价估值，不代表历史区间账户收益或已实现盈亏。收益率字符串 `1.25000` 表示 1.25%。分母非正时对应收益率为 `null`。缺少必要行情时四个字段均为 `null`。旧版本可能省略这些字段，空值和缺失值均不能当作零。
 
 `symbol` 按完整标的代码匹配（不区分大小写，例如 `goog` 匹配 `GOOG`）；空值视为未筛选。不能同时传入非空的 `symbol` 和 `plan_id`。翻页时保持日期和筛选条件不变。
 

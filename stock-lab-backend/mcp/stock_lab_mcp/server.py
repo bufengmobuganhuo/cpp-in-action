@@ -338,7 +338,17 @@ async def get_transactions(
     summaries across pages. summary contains transactionCount (integer),
     totalBuyAmount, totalSellAmount, totalBuyQty, totalSellQty, commission,
     netQty (bought minus sold), and netInvestmentAmount (buy amount minus
-    sell amount plus commission). Older servers may omit summary.
+    sell amount plus commission).
+
+    currentMarketValue sums each symbol's net quantity times its latest
+    quote. Net selling can make it negative. totalProfit is this value
+    minus netInvestmentAmount. This values only the selected transactions
+    at current prices, not historical account performance or realized P/L.
+    refReturnRate and trueReturnRate are percentage strings (1.25 means
+    1.25%), using totalBuyAmount and netInvestmentAmount respectively.
+    A nonpositive denominator makes that rate null. If a required quote
+    is unavailable, all four fields are null. Older servers may omit them
+    or summary itself. Never interpret null or missing values as zero.
 
     Also returns pageNum, pageSize, total (matching IDs below last_id),
     data (records), nextLastId, and hasMore. Each record has id, symbol,

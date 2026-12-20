@@ -5,6 +5,7 @@
 #include "TransactionRecordService.h"
 
 #include <drogon/HttpAppFramework.h>
+#include <trantor/utils/ConcurrentTaskQueue.h>
 
 #include "dots/JsonResult.h"
 #include "dots/PageResult.h"
@@ -221,6 +222,73 @@ void service::TransactionRecordService::add_transaction_record(const dto::Transa
           });
 }
 
+vo::TransactionRecordSummaryVo service::TransactionRecordService::build_summary(
+    const std::vector<repository::TransactionRecordRepository::SymbolSummary>& summaries,
+    QuoteService& quote_service)
+{
+    vo::TransactionRecordSummaryVo summary;
+    util::Decimal buy_amount = 0, sell_amount = 0, buy_qty = 0, sell_qty = 0, commission = 0;
+    util::Decimal market_value = 0;
+    bool prices_available = true;
+    for (const auto& item : summaries)
+    {
+        summary.total_transaction_count += item.transaction_count;
+        buy_amount += util::Decimal(item.total_buy_amount);
+        sell_amount += util::Decimal(item.total_sell_amount);
+        commission += util::Decimal(item.commission);
+        const util::Decimal symbol_buy_qty(item.total_buy_qty);
+        const util::Decimal symbol_sell_qty(item.total_sell_qty);
+        buy_qty += symbol_buy_qty;
+        sell_qty += symbol_sell_qty;
+
+        // 区间净卖出按负数量估值，买卖抵消的股票无需行情。
+        const util::Decimal net_qty = symbol_buy_qty - symbol_sell_qty;
+        if (!prices_available || net_qty == 0)
+        {
+            continue;
+        }
+        try
+        {
+            const auto quote = quote_service.get_latest_quote(item.symbol);
+            if (!quote || quote->latest_price <= 0)
+            {
+                prices_available = false;
+                continue;
+            }
+            market_value += net_qty * quote->latest_price;
+        }
+        catch (const std::exception&)
+        {
+            LOG_WARN << "Invalid quote for symbol=" << item.symbol;
+            prices_available = false;
+        }
+    }
+
+    const util::Decimal net_investment = buy_amount - sell_amount + commission;
+    summary.total_buy_amount = util::format_decimal(buy_amount);
+    summary.total_sell_amount = util::format_decimal(sell_amount);
+    summary.total_buy_qty = util::format_decimal(buy_qty);
+    summary.total_sell_qty = util::format_decimal(sell_qty);
+    summary.net_qty = util::format_decimal(buy_qty - sell_qty);
+    summary.net_investment_amount = util::format_decimal(net_investment);
+    summary.commission = util::format_decimal(commission);
+    if (prices_available)
+    {
+        const util::Decimal profit = market_value - net_investment;
+        summary.current_market_value = util::format_decimal(market_value);
+        summary.total_profit = util::format_decimal(profit);
+        if (buy_amount > 0)
+        {
+            summary.ref_return_rate = util::format_decimal(profit / buy_amount * 100);
+        }
+        if (net_investment > 0)
+        {
+            summary.true_return_rate = util::format_decimal(profit / net_investment * 100);
+        }
+    }
+    return summary;
+}
+
 void service::TransactionRecordService::get_transaction_records(const std::string& filled_since,
                                                                 const std::string& filled_to, int64_t user_id,
                                                                 std::optional<int64_t> plan_id,
@@ -246,7 +314,7 @@ void service::TransactionRecordService::get_transaction_records(const std::strin
     }
     const std::string filled_datetime_since = filled_since + " 00:00:00";
     const std::string filled_datetime_to = filled_to + " 23:59:59";
-    auto callback_ptr = std::make_shared<ResponseCallback>(callback);
+    auto callback_ptr = std::make_shared<ResponseCallback>(std::move(callback));
     repository::TransactionRecordRepository::select_by_page(
         filled_datetime_since,
         filled_datetime_to,
@@ -257,7 +325,7 @@ void service::TransactionRecordService::get_transaction_records(const std::strin
         page_size,
         [page_size, callback_ptr](std::vector<drogon_model::stock_lab::TransactionRecord> rows,
                                   size_t remaining_count,
-                                  repository::TransactionRecordRepository::PeriodSummary period_summary)
+                                  std::vector<repository::TransactionRecordRepository::SymbolSummary> summaries)
         {
             dto::PageResult<vo::TransactionRecordVo> page_result;
             page_result.page_num = 1;
@@ -269,26 +337,15 @@ void service::TransactionRecordService::get_transaction_records(const std::strin
             {
                 page_result.data.push_back(vo::TransactionRecordVo::from_model(record));
             }
-            util::Decimal total_buy_amount(period_summary.total_buy_amount);
-            util::Decimal total_buy_qty(period_summary.total_buy_qty);
-            util::Decimal total_sell_amount(period_summary.total_sell_amount);
-            util::Decimal total_sell_qty(period_summary.total_sell_qty);
-            util::Decimal commission(period_summary.commission);
-            util::Decimal net_qty = total_buy_qty - total_sell_qty;
-            util::Decimal net_investment_amount = total_buy_amount - total_sell_amount + commission;
-            vo::TransactionRecordSummaryVo summary{
-                period_summary.transaction_count,
-                util::format_decimal(total_buy_amount),
-                util::format_decimal(total_buy_qty),
-                util::format_decimal(total_sell_amount),
-                util::format_decimal(total_sell_qty),
-                util::format_decimal(net_qty),
-                util::format_decimal(net_investment_amount),
-                util::format_decimal(commission)
-            };
-            Json::Value result = page_result.to_json();
-            result["summary"] = summary.to_json();
-            (*callback_ptr)(dto::JsonResult::ok(result));
+            // 行情查询是同步调用，移出数据库回调线程。
+            static QuoteService quote_service;
+            static trantor::ConcurrentTaskQueue workers(2, "record-quotes");
+            workers.runTaskInQueue([callback_ptr, result = page_result.to_json(),
+                                    summaries = std::move(summaries)]() mutable
+            {
+                result["summary"] = build_summary(summaries, quote_service).to_json();
+                (*callback_ptr)(dto::JsonResult::ok(result));
+            });
         },
         [callback_ptr, user_id, filled_datetime_since, filled_datetime_to, plan_id, last_id](
         const drogon::orm::DrogonDbException& e)

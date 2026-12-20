@@ -30,6 +30,10 @@ class TransactionsTest(unittest.IsolatedAsyncioTestCase):
             "netQty": "-1.00001",
             "netInvestmentAmount": "-109.99002",
             "commission": "0.01000",
+            "currentMarketValue": "-100.00000",
+            "totalProfit": "9.99002",
+            "refReturnRate": "9.08183",
+            "trueReturnRate": None,
         }
         cursor = 9007199254740993
         pages = [
@@ -65,11 +69,21 @@ class TransactionsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(page["nextLastId"])
             self.assertNotIn("summary", await server.get_transactions(**self.dates))
 
+    async def test_missing_plan_quotes_keep_nulls(self):
+        summary = dict(transactionCount=1, currentMarketValue=None,
+                       totalProfit=None, refReturnRate=None, trueReturnRate=None)
+        response = {"total": 1, "data": [{"id": "12"}], "summary": summary}
+        with patch.object(server, "backend_get", return_value=response):
+            _, page = await server.mcp.call_tool("get_transactions", dict(self.dates, plan_id=42))
+            self.assertEqual(page["summary"], summary)
+
     async def test_tool_description_explains_totals(self):
         tools = await server.mcp.list_tools()
         description = next(tool.description for tool in tools if tool.name == "get_transactions")
         self.assertIn("transactionCount", description)
-        self.assertIn("netInvestmentAmount", description)
+        for name in ("netInvestmentAmount", "currentMarketValue", "totalProfit",
+                     "refReturnRate", "trueReturnRate"):
+            self.assertIn(name, description)
 
 
 if __name__ == "__main__":

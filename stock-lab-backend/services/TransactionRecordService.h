@@ -8,6 +8,9 @@
 #include <drogon/HttpResponse.h>
 
 #include "ContractService.h"
+#include "QuoteService.h"
+#include "repositories/TransactionRecordRepository.h"
+#include "vo/TransactionRecordSummaryVo.h"
 #include "dots/TransactionRecordDto.h"
 #include "ModelAliases.h"
 #include "vo/TransactionStatisticsVo.h"
@@ -39,6 +42,9 @@ namespace service
             std::function<void(const drogon::orm::DrogonDbException&)> on_error);
 
     private:
+        static vo::TransactionRecordSummaryVo build_summary(
+            const std::vector<repository::TransactionRecordRepository::SymbolSummary>& summaries,
+            QuoteService& quote_service);
         void check(int64_t user_id, const dto::TransactionRecordDto& record_dto,
                    std::function<void(bool, std::optional<std::string> msg)> check_result);
         bool update_position_snapshot_for_sell(
